@@ -223,6 +223,14 @@ try
     cfg.face_contrast = cfg.unaware_contrast_fraction * P.practice.contrast_base;
     cfg.forced_face_report_mode = 'all';   % 'all' | 'unaware_only' | 'none'
     fprintf('Face contrast for ALL trials: %.3f\n', cfg.face_contrast);
+    % eye tracking: everything needed to interpret this EDF file on its own
+    % (two short messages: the EyeLink host truncates messages longer than ~250 characters)
+    et_msg('SESSION_INFO participant=%d dominant_eye=%s mask_screen_half=%s face_screen_half=%s face_contrast=%.4f', ...
+        participant_id, dominant_eye, sides.dominant_screen_half, sides.nondominant_screen_half, cfg.face_contrast);
+    et_msg('SESSION_GEOMETRY viewing_cm=%.1f screen_cm=%.1fx%.1f frame_deg=%.2f face_deg=%.2fx%.2f face_ecc_deg=%.2f', ...
+        cfg.viewing_distance_cm, cfg.screen_width_cm, cfg.screen_height_cm, cfg.fusion_frame_deg, ...
+        cfg.face_width_deg, cfg.face_height_deg, cfg.face_eccentricity_deg);
+    et_msg('SESSION_MASKS folder=%s', cfg.mask_folder);
     if ~P.practice.passed
         warning('This participant did not meet the practice criteria.');
     end

@@ -65,6 +65,7 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
         draw_fixation_cross(win, frame_centers.left,  cross_span, cross_thk, [255 255 255]);
         draw_fixation_cross(win, frame_centers.right, cross_span, cross_thk, [255 255 255]);
         pre_fix_vbl = Screen('Flip', win);
+        et_msg('FIXCROSS_ON vbl=%.6f', pre_fix_vbl);   % eye tracking: start of the cross-visible baseline window
     end
 
     % --- fixation period: fusion frames only, no face/mask (per methodology) ---
@@ -75,6 +76,9 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
         fixation_onset_vbl = Screen('Flip', win, pre_fix_vbl + (n_pre_frames - 0.5) * ifi);
     else
         fixation_onset_vbl = Screen('Flip', win);
+    end
+    if pre_fix_s > 0
+        et_msg('FIXCROSS_OFF vbl=%.6f', fixation_onset_vbl);   % cross removed (frames only until stimulus onset)
     end
 
     n_fix_frames = round(cfg.pretrial_fixation_s / ifi);
