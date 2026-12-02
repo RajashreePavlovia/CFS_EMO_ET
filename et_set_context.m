@@ -5,7 +5,7 @@ function et_set_context(session, block_num, trial_num, attention, awareness, emo
 %
 %   et_set_context('main', b, t, block.attention, block.awareness, block.emotion)
 %   et_set_context('practice', bi, t, attn, awr, trial.face_emotion)
-%   et_set_context('quest', 4+qi, n, attn, 'unaware', emotion)
+%   et_set_context('quest', qi, n, attn, 'unaware', emotion)
 
     S = et_state('get');
     if strcmp(S.mode, 'off')

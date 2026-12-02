@@ -1,8 +1,26 @@
 function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, sides, ...
     maskTextures, participant_id, dominant_eye, data_dir, timestamp)
-% RUN_PRACTICE_SESSION  Practice for the CFS/RSVP experiment, in two phases.
+% RUN_PRACTICE_SESSION  Practice for the CFS/RSVP experiment, in two parts.
 %
-% PHASE 1 - RSVP learning (single task): 4 blocks, one per condition
+% WHERE THIS SITS IN THE SESSION ORDER
+%   same/different colour task -> eye dominance test -> [this function:
+%   QUEST -> RSVP practice] -> main experiment.
+%   (run_experiment_session type 'full' runs the whole chain; type 'practice'
+%   runs only this function.)
+%
+% PART 1 - QUEST (dual task, runs FIRST): 2 blocks, easy-unaware and
+%   hard-unaware, order randomized. Because this is the participant's first
+%   contact with the RSVP task, the general instruction pages
+%   (show_instructions) and the face-question screen are shown at the start of
+%   QUEST block 1, and the EyeLink calibration is done there too. Each trial is
+%   RSVP counting plus a forced face-location report (Left / Right / did not
+%   see); QUEST adapts face contrast to find the 75%-correct threshold for each
+%   load level. The participant's single face contrast for the main task is the
+%   LOWER of the two thresholds (easy-unaware, hard-unaware). The QUEST result
+%   is saved to data\p<ID>_quest.mat as soon as this part finishes (and is
+%   copied into p<ID>_practice.mat at the end).
+%
+% PART 2 - RSVP learning (single task): 4 blocks, one per condition
 %   (low-aware, low-unaware, high-aware, high-unaware), order randomized
 %   per participant. Faces and CFS masks appear exactly as they will in
 %   the main task, and after every count response the participant also
@@ -19,22 +37,21 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
 %   blocks (aware + unaware) of the load level that has not been learned.
 %   A level that has been passed stays passed (its accuracy from the attempt
 %   where it passed is kept). On that screen ONLY R (repeat) and Escape (end
-%   the session early: not ready for Phase 2 / main task) do anything; every
+%   the session early: not ready for the main task) do anything; every
 %   other key is ignored.
 %
-% PHASE 2 - QUEST (dual task): 2 blocks, easy-unaware and hard-unaware,
-%   order randomized. Only run once Phase 1 has passed. The face-report
-%   keys (Left/Right/"did not see") are already known from Phase 1. Each trial is RSVP counting
-%   plus a forced face-location report; QUEST adapts face contrast to find
-%   the 75%-correct threshold for each load level.
+% The main session loads data\p<ID>_practice.mat (variable 'practice') and
+% shows every face at cfg.unaware_contrast_fraction * contrast_base, in every
+% condition (aware blocks just have no mask). If practice is ended early with
+% Escape at the repeat screen, practice.stopped_at_learning is true and the
+% main session refuses to start.
 %
-% The participant's single face contrast for the main task is the LOWER
-% of the two QUEST thresholds (easy-unaware, hard-unaware), saved to
-% data\p<ID>_practice.mat (variable 'practice'). The main session loads
-% this and shows every face at cfg.unaware_contrast_fraction * contrast_base,
-% in every condition (aware blocks just have no mask).
-%
-% A per-trial log is written to data\p<ID>_practice_trials_<timestamp>.csv.
+% A per-trial log is written to data\p<ID>_practice_trials_<timestamp>.csv
+% (column 'phase' = 'quest' or 'learning'; QUEST rows have attempt = 0 and
+% block_num 1-2, learning rows have attempt >= 1 and block_num 1-4).
+% NOTE: identifiers and log tags that start with "phase1" (phase1_attempt,
+% 'phase1_attemptN_blockM_probeK') belong to the RSVP learning part and keep
+% their old names so existing logs / analysis scripts still match.
 % Pause key is NOT active during practice. Escape aborts.
 %
 % CALIBRATION KEY (cfg.keys.calib_key, 'c'): works on every practice screen
@@ -74,7 +91,52 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
         'current_concerns','current_concerns_rt_s'});
     n_practice_probes = 0;
 
-    %% ================= PHASE 1: RSVP learning (single task) =================
+    %% ================= PART 1: QUEST (face-detection threshold, dual task) =================
+    % Runs first (see the header). Easy-unaware and hard-unaware blocks, random order.
+    fprintf('\n=== PRACTICE part 1: QUEST (face-detection threshold) ===\n');
+    quest_loads = {'low', 'high'};
+    quest_order = randperm(2);
+    quest_thr  = struct('low', NaN, 'high', NaN);
+    quest_hist = struct('low', [], 'high', []);
+
+    for qi = 1:2
+        attn = quest_loads{quest_order(qi)};
+        block_num = qi;   % QUEST rows are told apart from learning rows by the 'phase' column
+
+        ctx.block_num = block_num;
+        ctx = recalibrate_now(win, cfg, ppd, winRect, ctx, false);
+
+        if qi == 1
+            et_ensure_calibrated(win, cfg, ppd, winRect, ctx, 0);   % EyeLink calibration (once per session, before the first trial)
+            ctx = show_instructions(win, cfg, frameTex, winRect, ctx, ppd);
+            ctx = show_face_question_intro(win, cfg, frameTex, winRect, ctx, ppd);
+        end
+
+        target_lines = get_target_lines(attn);
+        intro = [{sprintf('PART %d of 2', qi), ''}, target_lines, ...
+            {'', 'Count the target arrows.', '', 'Press any key to begin.'}];
+        ctx = pwait(win, cfg, ppd, winRect, frameTex, ctx, intro);
+
+        [thr, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides, ...
+            faceTextures, maskTextures, frameTex, winRect, identities, ...
+            log_path, participant_id, 0, block_num, MAX_RSVP_ITEMS, ctx);
+        quest_thr.(attn)  = thr;
+        quest_hist.(attn) = qh;
+    end
+    % (a C press latched in the very last QUEST trial is cleared by the scheduled
+    % calibration that opens the first learning block)
+
+    contrast_base = min([quest_thr.low, quest_thr.high]);
+    quest = struct('participant_id', participant_id, 'dominant_eye', dominant_eye, ...
+        'threshold_easy', quest_thr.low, 'threshold_hard', quest_thr.high, ...
+        'contrast_base', contrast_base, ...
+        'quest_easy', quest_hist.low, 'quest_hard', quest_hist.high, ...
+        'timestamp', timestamp);
+    save(fullfile(data_dir, sprintf('p%d_quest.mat', participant_id)), 'quest');
+    fprintf('QUEST thresholds: easy-unaware %.3f, hard-unaware %.3f -> participant base contrast %.3f (saved: p%d_quest.mat)\n', ...
+        quest_thr.low, quest_thr.high, contrast_base, participant_id);
+
+    %% ================= PART 2: RSVP learning (single task) =================
     learn_conditions = struct('attention', {'low','low','high','high'}, ...
                                'awareness', {'aware','unaware','aware','unaware'});
 
@@ -95,7 +157,7 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
         order = todo(randperm(numel(todo)));
         n_p1_blocks = numel(order);
 
-        fprintf('\n=== PRACTICE Phase 1 (RSVP learning), attempt %d: %d block(s) ===\n', phase1_attempt, n_p1_blocks);
+        fprintf('\n=== PRACTICE part 2 (RSVP learning), attempt %d: %d block(s) ===\n', phase1_attempt, n_p1_blocks);
         if phase1_attempt > 1
             if passed_easy
                 fprintf('    Easy load already learned -- only HARD load blocks are repeated.\n');
@@ -110,16 +172,11 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
             b = order(bi);
             attn = learn_conditions(b).attention;
             awr  = learn_conditions(b).awareness;
-            fprintf('\n--- Phase 1 block %d/%d: attention=%s, awareness=%s ---\n', bi, n_p1_blocks, attn, awr);
+            fprintf('\n--- RSVP learning block %d/%d: attention=%s, awareness=%s ---\n', bi, n_p1_blocks, attn, awr);
 
             ctx.block_num = bi;
             ctx = recalibrate_now(win, cfg, ppd, winRect, ctx, false);
-            et_ensure_calibrated(win, cfg, ppd, winRect, ctx, 0);   % EyeLink calibration (first practice block only)
-
-            if phase1_attempt == 1 && bi == 1
-                ctx = show_instructions(win, cfg, frameTex, winRect, ctx, ppd);
-                ctx = show_face_question_intro(win, cfg, frameTex, winRect, ctx, ppd);
-            end
+            et_ensure_calibrated(win, cfg, ppd, winRect, ctx, 0);   % no-op here: EyeLink was calibrated before QUEST
 
             target_lines = get_target_lines(attn);
             note = 'Other visual patterns may appear on screen. Ignore them and keep counting.';
@@ -189,7 +246,7 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
         end
         passed = passed_easy && passed_hard;
 
-        fprintf('\n-- Phase 1 results (attempt %d) --\n', phase1_attempt);
+        fprintf('\n-- RSVP learning results (attempt %d) --\n', phase1_attempt);
         fprintf('Easy accuracy: %.0f%% (needs %.0f%%) -> %s%s\n', 100*acc_easy, 100*cfg.practice_pass_easy, ...
             pass_text(passed_easy), ternary(ran_easy, '', '  [kept from an earlier attempt]'));
         fprintf('Hard accuracy: %.0f%% (needs %.0f%%) -> %s%s\n', 100*acc_hard, 100*cfg.practice_pass_hard, ...
@@ -208,49 +265,18 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
                 practice = struct('participant_id', participant_id, 'dominant_eye', dominant_eye, ...
                     'phase1_attempt', phase1_attempt, 'accuracy_easy', acc_easy, 'accuracy_hard', acc_hard, ...
                     'passed_easy', passed_easy, 'passed_hard', passed_hard, 'passed', false, ...
-                    'stopped_at_phase1', true, 'timestamp', timestamp);
+                    'stopped_at_learning', true, ...
+                    'threshold_easy', quest_thr.low, 'threshold_hard', quest_thr.high, ...
+                    'contrast_base', contrast_base, ...
+                    'quest_easy', quest_hist.low, 'quest_hard', quest_hist.high, ...
+                    'calib_state', ctx.calib_state, 'timestamp', timestamp);
                 save(fullfile(data_dir, sprintf('p%d_practice.mat', participant_id)), 'practice');
-                fprintf('Session ended after Phase 1 (not ready for QUEST / main task).\n');
+                fprintf('Session ended during RSVP learning (QUEST result is saved, but not ready for the main task).\n');
                 return;
             end
-            % otherwise: loop repeats Phase 1 (only the unpassed level), window stays open
+            % otherwise: loop repeats RSVP learning (only the unpassed level), window stays open
         end
     end
-
-    %% ================= PHASE 2: QUEST (dual task) =================
-    fprintf('\n=== PRACTICE Phase 2 (face-detection threshold) ===\n');
-    quest_loads = {'low', 'high'};
-    quest_order = randperm(2);
-    quest_thr  = struct('low', NaN, 'high', NaN);
-    quest_hist = struct('low', [], 'high', []);
-
-    for qi = 1:2
-        attn = quest_loads{quest_order(qi)};
-        block_num = 4 + qi;
-
-        ctx.block_num = block_num;
-        ctx = recalibrate_now(win, cfg, ppd, winRect, ctx, false);
-
-        target_lines = get_target_lines(attn);
-        intro = [{sprintf('PRACTICE %d of 2 (final part)', qi), ''}, target_lines, ...
-            {'', 'Keep counting as before.', '', 'Press any key to begin.'}];
-        ctx = pwait(win, cfg, ppd, winRect, frameTex, ctx, intro);
-
-        [thr, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides, ...
-            faceTextures, maskTextures, frameTex, winRect, identities, ...
-            log_path, participant_id, phase1_attempt, block_num, MAX_RSVP_ITEMS, ctx);
-        quest_thr.(attn)  = thr;
-        quest_hist.(attn) = qh;
-    end
-
-    % C pressed in the very last QUEST trial: honour it now, so the
-    % calibration saved for the main session is the latest one
-    if key_flag('calib', 'get')
-        fprintf('  C pressed in the last practice trial: recalibrating now.\n');
-        ctx = recalibrate_now(win, cfg, ppd, winRect, ctx, true);
-    end
-
-    contrast_base = min([quest_thr.low, quest_thr.high]);
 
     practice = struct( ...
         'participant_id', participant_id, 'dominant_eye', dominant_eye, 'phase1_attempt', phase1_attempt, ...
@@ -270,7 +296,7 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
     fprintf('Main-task face contrast will be: %.3f  (= %.2f x base)\n', ...
         cfg.unaware_contrast_fraction * contrast_base, cfg.unaware_contrast_fraction);
 
-    fprintf('Press any key to finish. Then run run_experiment_session again and type "main" for this participant.\n');
+    fprintf('Press any key to finish. (In a "full" session the main experiment starts next; otherwise run run_experiment_session again and type "main" for this participant.)\n');
     pwait(win, cfg, ppd, winRect, frameTex, ctx, {'Practice complete.', '', 'Please wait for the experimenter.'});
 end
 
@@ -460,9 +486,9 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
     rightLbl = key_label_local(cfg.keys.face_report_keys.right);
     noneLbl  = key_label_local(cfg.keys.quest_none_key);
 
-    intro = {'NEXT PART', '', 'The counting task and the face question continue as before.', '', ...
-        'In this part the face may be very faint or hidden by the flickering patterns.', ...
-        'After each trial you will again be asked where the face was:', ...
+    intro = {'FACE QUESTION', '', 'Count the arrows, then answer the face question.', '', ...
+        'The face may be very faint or hidden by the flickering patterns.', ...
+        'After each trial you will be asked where the face was:', ...
         sprintf('%s = face on the LEFT', leftLbl), ...
         sprintf('%s = face on the RIGHT', rightLbl), ...
         sprintf('%s = I did NOT see a face', noneLbl), ...

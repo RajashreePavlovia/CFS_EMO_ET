@@ -77,9 +77,9 @@ cfg.high_load.nontargets = [ ...
     struct('color','purple','orientations',{{'up','down'}}) ];  % replaced orange -- see note below
 
 %% ---- Arrow geometry (pixels; convert to degrees once ppd is known) -----
-cfg.arrow_height_px = 30;
-cfg.arrow_width_px  = 12; % midpoint of your 10-15px suggestion; adjust freely
-cfg.arrow_backdrop_padding_px = 8; % extra margin around the arrow for its background patch, so it stays visible against the flickering mask
+cfg.arrow_height_px = 25;
+cfg.arrow_width_px  = 9; % midpoint of your 10-15px suggestion; adjust freely
+cfg.arrow_backdrop_padding_px = 6; % extra margin around the arrow for its background patch, so it stays visible against the flickering mask
 
 %% ---- Background --------------------------------------------------------
 cfg.background_rgb = [95 95 95];
@@ -115,7 +115,7 @@ cfg.screen_height_cm = 30.4;  % TODO: measure active display height (HP 14s dev 
 % configurations invert this). If face/mask sides look swapped from what
 % you expect during testing, flip this flag first before changing
 % anything else.
-cfg.stereoscope_crossed = false;
+cfg.stereoscope_crossed = true;
 
 %% ---- Fusion calibration ---------------------------------------------
 cfg.calibration_step_small_px = 1;   % Left/Right arrow: fine adjustment
@@ -131,9 +131,9 @@ cfg.calibration_cross_thickness_deg = 0.12;
 cfg.calibration_initial_separation_px = 0; % starting offset for the FIRST calibration only; later blocks start from the previous block's fused position
 
 %% ---- Face stimuli --------------------------------------------------------
-cfg.face_width_deg  = 2.0;
-cfg.face_height_deg = 2.8;
-cfg.face_eccentricity_deg = 2.1;
+cfg.face_width_deg  = 1.8;
+cfg.face_height_deg = 2.5;
+cfg.face_eccentricity_deg = 2.3;
 
 % 12 identities total. KDEF-style numbering is unique WITHIN each gender,
 % so id '13' and id '33' each denote two different people (one male, one

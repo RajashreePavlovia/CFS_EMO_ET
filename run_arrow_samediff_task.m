@@ -31,7 +31,13 @@ function [accuracy, passed] = run_arrow_samediff_task(win, winRect, cfg, ifi, pp
 % work on both the main number row and the numeric keypad.
 % Escape aborts.
 %
-% Saves data\p<ID>_samediff_trials_<timestamp>.csv and a .mat summary.
+% Saves data\p<ID>_samediff_trials_<timestamp>.csv, a .mat summary and
+% data\p<ID>_samediff_summary_<timestamp>.csv (accuracy per color-discrimination
+% type: overall, same vs different, each color, each color pair).
+%
+% END OF TASK: a results screen lists the accuracy (%) for overall, same-color
+% trials, different-color trials and each of the 6 colors, plus PASS/FAIL, and
+% stays up until a key is pressed (Esc aborts), so the experimenter can read it.
 
     KbName('UnifyKeyNames');
     escKey = KbName('ESCAPE');
@@ -87,6 +93,8 @@ function [accuracy, passed] = run_arrow_samediff_task(win, winRect, cfg, ifi, pp
 
     n_hits = 0;
     n_valid = 0;
+    rec_valid   = false(1, n_trials);   % per-trial: answered (not a timeout)
+    rec_correct = false(1, n_trials);   % per-trial: answered correctly (used for the per-colour breakdown)
 
     for t = 1:n_trials
         color1 = trial_list{t}{1};
@@ -159,6 +167,8 @@ function [accuracy, passed] = run_arrow_samediff_task(win, winRect, cfg, ifi, pp
 
         append_csv_row(log_path, {participant_id, t, color1, color2, is_same_actual, ...
             response, correct, rt_s, timed_out});
+        rec_valid(t)   = ~timed_out;
+        rec_correct(t) = correct;
 
         fprintf('  Trial %d/%d: %s vs %s (actual=%s), response=%s, correct=%d%s\n', ...
             t, n_trials, color1, color2, ternary(is_same_actual,'same','diff'), response, correct, ...
@@ -179,13 +189,92 @@ function [accuracy, passed] = run_arrow_samediff_task(win, winRect, cfg, ifi, pp
     fprintf('Accuracy (non-timeout trials): %.0f%% (%d/%d)\n', 100*accuracy, n_hits, n_valid);
     fprintf('Pass threshold: %.0f%% --> %s\n', 100*pass_threshold, ternary(passed, 'PASS', 'FAIL'));
 
+    % --- accuracy per colour-discrimination type (non-timeout trials only) ---
+    %   overall | same-color vs different-color trials | each of the colors
+    %   (a color's accuracy = trials in which it appeared as either arrow)
+    %   | every color pair (console + saved files only: too many for the screen)
+    rows = samediff_breakdown(colorNames, trial_list, rec_valid, rec_correct);
+
+    fprintf('\nAccuracy by color-discrimination type:\n');
+    for i = 1:numel(rows)
+        fprintf('  [%-9s] %-22s %s  (%d/%d)\n', rows(i).group, rows(i).label, ...
+            pct_text(rows(i).accuracy_pct), rows(i).n_correct, rows(i).n_valid);
+    end
+
+    summary_path = fullfile(data_dir, sprintf('p%d_samediff_summary_%s.csv', participant_id, timestamp));
+    append_csv_row(summary_path, {'participant_id','group','label','n_valid','n_correct','accuracy_pct'});
+    for i = 1:numel(rows)
+        append_csv_row(summary_path, {participant_id, rows(i).group, rows(i).label, ...
+            rows(i).n_valid, rows(i).n_correct, rows(i).accuracy_pct});
+    end
+
     samediff = struct('participant_id', participant_id, 'n_trials', n_trials, ...
-        'accuracy', accuracy, 'pass_threshold', pass_threshold, 'passed', passed, 'timestamp', timestamp);
+        'accuracy', accuracy, 'pass_threshold', pass_threshold, 'passed', passed, ...
+        'breakdown', rows, 'timestamp', timestamp);
     save(fullfile(data_dir, sprintf('p%d_samediff.mat', participant_id)), 'samediff');
 
-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, ...
-        {'Task complete.', '', 'Please wait for the experimenter.'});
+    % --- results screen: stays up until a key is pressed (Esc = stop here) ---
+    lines = {'COLOR TASK RESULTS', ''};
+    shown = rows(~strcmp({rows.group}, 'pair'));
+    prev_group = '';
+    for i = 1:numel(shown)
+        if ~isempty(prev_group) && ~strcmp(prev_group, shown(i).group)
+            lines{end+1} = ''; %#ok<AGROW>
+        end
+        lines{end+1} = sprintf('%s: %s', shown(i).label, pct_text(shown(i).accuracy_pct)); %#ok<AGROW>
+        prev_group = shown(i).group;
+    end
+    lines = [lines, {'', sprintf('Pass cutoff %.0f%%: %s', 100*pass_threshold, ternary(passed, 'PASS', 'FAIL')), ...
+        '', 'Press any key to continue.'}];
+    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
     Screen('Flip', win);
+    wait_any_key_local(escKey);
+end
+
+
+function rows = samediff_breakdown(colorNames, trial_list, valid, correct)
+% Accuracy rows (struct array: group, label, n_valid, n_correct, accuracy_pct)
+% in display order: overall, same/different, per color, per color pair.
+    c1 = cellfun(@(p) p{1}, trial_list, 'UniformOutput', false);
+    c2 = cellfun(@(p) p{2}, trial_list, 'UniformOutput', false);
+    is_same = strcmp(c1, c2);
+
+    rows = make_row('overall', 'Overall', valid, correct);
+    rows(end+1) = make_row('same_diff', 'Same-color trials', valid & is_same, correct);
+    rows(end+1) = make_row('same_diff', 'Different-color trials', valid & ~is_same, correct);
+
+    for i = 1:numel(colorNames)
+        cn = colorNames{i};
+        involves = strcmp(c1, cn) | strcmp(c2, cn);
+        rows(end+1) = make_row('color', [upper(cn(1)) cn(2:end)], valid & involves, correct); %#ok<AGROW>
+    end
+
+    for i = 1:numel(colorNames)
+        for j = i:numel(colorNames)
+            a = colorNames{i};
+            b = colorNames{j};
+            this_pair = (strcmp(c1, a) & strcmp(c2, b)) | (strcmp(c1, b) & strcmp(c2, a));
+            rows(end+1) = make_row('pair', sprintf('%s-%s', a, b), valid & this_pair, correct); %#ok<AGROW>
+        end
+    end
+end
+
+
+function r = make_row(group, label, mask, correct)
+    r = struct('group', group, 'label', label, 'n_valid', sum(mask), ...
+        'n_correct', sum(mask & correct), 'accuracy_pct', NaN);
+    if r.n_valid > 0
+        r.accuracy_pct = 100 * r.n_correct / r.n_valid;
+    end
+end
+
+
+function s = pct_text(p)
+    if isnan(p)
+        s = 'n/a';
+    else
+        s = sprintf('%.0f%%', p);
+    end
 end
 
 

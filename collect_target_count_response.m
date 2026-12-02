@@ -43,7 +43,7 @@ function [response, rt_s, timed_out, response_abs_time_s, face_report] = collect
 
     domRect = frameDestRects.(dominant_side);
     textX = domRect(1) + 70;
-    DrawFormattedText(win, 'How many targets? (1-5)', textX, 'center', [255 255 255]);
+    DrawFormattedText(win, 'How many targets? (1-5)', textX, 'center', [0 0 0]);
     prompt_vbl = Screen('Flip', win);
     et_msg('COUNT_PROMPT_ON vbl=%.6f', prompt_vbl);
 

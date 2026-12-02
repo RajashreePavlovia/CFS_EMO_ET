@@ -31,7 +31,7 @@ function et_init(win, winRect, cfg, ppd, participant_id, session_type, data_dir)
     H = winRect(4) - winRect(2);
     S.virtual = struct('W', W/2, 'H', H, 'c', [W/4, H/2]);
 
-    letters = struct('practice', 'p', 'main', 'm', 'eyedom', 'e', 'samediff', 's');
+    letters = struct('practice', 'p', 'main', 'm', 'eyedom', 'e', 'samediff', 's', 'full', 'f');
     if isfield(letters, session_type)
         sl = letters.(session_type);
     else

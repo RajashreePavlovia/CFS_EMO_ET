@@ -24,7 +24,9 @@ EyeLink Developers Kit (SR Research support site) and re-run `DownloadPsychtoolb
 You also need the Developers Kit for `edf2asc` (EDF -> ASC converter).
 
 ## 2. Try it WITHOUT a tracker (laptop)
-`run_experiment_session` -> practice or main -> at "Eye tracking" type `dummy`.
+`run_experiment_session` -> full, practice or main -> at "Eye tracking" type `dummy`.
+(In a `full` session the order is: same/different task -> eye dominance test -> QUEST -> RSVP practice -> main.
+The EyeLink calibration happens at the start of the first QUEST block, and again at main block 1.)
 Gaze is the mouse: put the pointer on the fixation cross in the LEFT frame to pass the check. If you do not,
 after 10 s the experimenter menu appears (Space = start anyway). Every message that would go to the EDF is
 written to `data\p<ID>_eyelink_dummy_messages_<name>.txt`. The trial CSV gets 5 new columns

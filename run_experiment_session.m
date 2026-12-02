@@ -1,8 +1,21 @@
-% RUN_EXPERIMENT_SESSION  The full experiment: 24 blocks x 36 trials,
+% RUN_EXPERIMENT_SESSION  The experiment: 24 blocks x 36 trials,
 % fusion calibration before every block, RSVP+face+CFS mask on every
 % trial, spontaneous-thought probes firing at their randomized positions
 % within each block (cfg.probes_per_block, default 2), and CSV logging of
 % every trial, probe and calibration.
+%
+% SESSION TYPES (typed at the first prompts):
+%   full      the whole sequence in one go, in this order:
+%               1. same/different colour task  (accuracy per colour type is shown at the end)
+%               2. eye dominance test          (the dominant eye is shown at the end)
+%               3. QUEST                       (face-detection threshold; first contact with the RSVP task)
+%               4. RSVP practice               (learning blocks + thought-probe examples)
+%               5. main experiment
+%             In 'full' the dominant eye is taken from step 2 (it is not typed in).
+%   samediff  only step 1            eyedom    only step 2
+%   practice  steps 3 + 4 only       main      step 5 only (needs the practice file)
+%   For 'practice' and 'main' the dominant eye is read from the saved eye
+%   dominance result if there is one (press Enter to accept), otherwise typed in.
 %
 % HOW TO RUN:
 %   1. Make sure ALL project .m files are in the same folder.
@@ -12,8 +25,9 @@
 %      existing folders with your actual files.
 %   4. cd to that folder in MATLAB.
 %   5. Type:  run_experiment_session
-%   6. Enter participant ID, dominant eye and session type (practice/main)
-%      when prompted (in the command window, before any window opens).
+%   6. Enter participant ID and session type (and, for practice/main, the
+%      dominant eye and eye-tracking mode) when prompted (in the command
+%      window, before any window opens).
 %   7. Fusion calibration runs before EVERY block (arrow keys + Return).
 %   8. Each trial: fixation -> RSVP+face+mask -> press 1-5 for target count
 %      -> face-location report.
@@ -57,20 +71,40 @@ try
         error('run_experiment_session:badInput', 'Participant ID must be a number.');
     end
 
-    dominant_eye_input = input('Dominant eye (left/right): ', 's');
-    if ~ismember(lower(dominant_eye_input), {'left','right'})
-        error('run_experiment_session:badInput', 'Must type left or right.');
+    session_type_input = lower(strtrim(input('Session type (full/practice/main/eyedom/samediff): ', 's')));
+    if ~ismember(session_type_input, {'full','practice','main','eyedom','samediff'})
+        error('run_experiment_session:badInput', 'Must type full, practice, main, eyedom, or samediff.');
     end
-    dominant_eye = lower(dominant_eye_input);
+    session_type = session_type_input;
 
-    session_type_input = input('Session type (practice/main): ', 's');
-    if ~ismember(lower(session_type_input), {'practice','main','eyedom','samediff'})
-    error('run_experiment_session:badInput', 'Must type practice, main, eyedom, or samediff.');
-end
-    session_type = lower(session_type_input);
+    data_dir = fullfile(pwd, 'data');
+    if ~isfolder(data_dir)
+        mkdir(data_dir);
+    end
+
+    % Dominant eye. 'full' measures it itself (eye dominance test) and
+    % 'eyedom' / 'samediff' do not need it. 'practice' / 'main' take it from the
+    % saved eye dominance result if there is one (Enter accepts it).
+    dominant_eye = '';
+    if ismember(session_type, {'practice','main'})
+        saved_eye = read_saved_dominant_eye(data_dir, participant_id);
+        if isempty(saved_eye)
+            eye_prompt = 'Dominant eye (left/right): ';
+        else
+            eye_prompt = sprintf('Dominant eye (left/right, Enter = %s from the eye dominance test): ', saved_eye);
+        end
+        dominant_eye_input = lower(strtrim(input(eye_prompt, 's')));
+        if isempty(dominant_eye_input)
+            dominant_eye_input = saved_eye;   % '' if nothing was saved -> rejected just below
+        end
+        if ~ismember(dominant_eye_input, {'left','right'})
+            error('run_experiment_session:badInput', 'Must type left or right.');
+        end
+        dominant_eye = dominant_eye_input;
+    end
 
     et_mode_input = '';
-    if ismember(session_type, {'practice','main'})
+    if ismember(session_type, {'full','practice','main'})
         et_mode_input = lower(strtrim(input('Eye tracking (off/dummy/live, Enter = default from config_eyetracking.m): ', 's')));
         if ~isempty(et_mode_input) && ~ismember(et_mode_input, {'off','dummy','live'})
             error('run_experiment_session:badInput', 'Eye tracking must be off, dummy or live.');
@@ -78,49 +112,17 @@ end
     end
 
     %% ---- output files ----
-    data_dir = fullfile(pwd, 'data');
-    if ~isfolder(data_dir)
-        mkdir(data_dir);
-    end
     timestamp = datestr(now, 'yyyymmdd_HHMMSS');
     trial_log_path = fullfile(data_dir, sprintf('p%d_trials_%s.csv', participant_id, timestamp));
     probe_log_path = fullfile(data_dir, sprintf('p%d_probes_%s.csv', participant_id, timestamp));
     events_log_path = fullfile(data_dir, sprintf('p%d_events_%s.csv', participant_id, timestamp));
 
+    MAX_RSVP_ITEMS = 20; % generous upper bound on sequence length; unused columns for shorter trials are left blank
     if strcmp(session_type, 'main')
-        trial_header = {'participant_id','block_num','attention','awareness','emotion', ...
-            'trial_num','dominant_eye','calibration_separation_px','left_frame_dy_px','right_frame_dy_px', ...
-            'n_targets_requested','n_targets_actual','n_items_total','n_nontargets', ...
-            'response','rt_s','timed_out','correct','is_catch', ...
-            'face_identity_id','face_gender','face_side', ...
-            'face_reported','face_report_side','face_report_rt_s', ...
-            'face_report_correct','exclude_aware_leak','face_contrast', ...
-            'trial_start_vbl','trial_rsvp_end_vbl'};
-        MAX_RSVP_ITEMS = 20; % generous upper bound on sequence length; unused columns for shorter trials are left blank
-        for i = 1:MAX_RSVP_ITEMS
-            trial_header{end+1} = sprintf('arrow%d_color', i); %#ok<AGROW>
-            trial_header{end+1} = sprintf('arrow%d_orientation', i); %#ok<AGROW>
-        end
-        % new column, placed LAST so all earlier column positions are unchanged:
-        % how many times C-triggered recalibration had run when this trial started
-        trial_header{end+1} = 'recalib_count';
-        % eye-tracking central-fixation check (status 'off' when not tracking)
-        trial_header = [trial_header, {'et_gate_status','et_gate_wait_s','et_gate_offset_x_deg','et_gate_offset_y_deg','et_gate_menu_count'}];
-        append_csv_row(trial_log_path, trial_header);
-
-        probe_header = {'participant_id','block_num','trial_num', ...
-            'probe1_label','probe1_rt_s','probe2_label','probe2_rt_s', ...
-            'metaawareness','metaawareness_rt_s','vividness','vividness_rt_s','emotionality','emotionality_rt_s', ...
-            'temporality','temporality_rt_s','current_concerns','current_concerns_rt_s', ...
-            'probe_index'};   % probe_index = 1st, 2nd, ... probe within the block (new column, last)
-        append_csv_row(probe_log_path, probe_header);
-
-        events_header = {'participant_id','block_num','trial_num','event_type', ...
-            'event_seq_num','color','value','onset_abs_time_s'};
-        append_csv_row(events_log_path, events_header);
-
-        fprintf('Trial log: %s\nProbe log: %s\nEvents log: %s\n', trial_log_path, probe_log_path, events_log_path);
+        write_main_log_headers(trial_log_path, probe_log_path, events_log_path, MAX_RSVP_ITEMS);
     end
+    % ('full' writes the same headers just before the main experiment starts,
+    % so an abort during the earlier stages leaves no empty main-task files)
 
     %% ---- PTB / display setup ----
     PsychDefaultSetup(2);
@@ -132,35 +134,12 @@ end
         cfg.eyetracking.mode = et_mode_input;
     end
     [win, winRect, ppd, ifi] = open_experiment_window(cfg);
-    if ismember(session_type, {'practice','main'})
+    if ismember(session_type, {'full','practice','main'})
         et_init(win, winRect, cfg, ppd, participant_id, session_type, data_dir);
     end
 
     key_flag('calib', 'clear');   % start with no pending C / P requests
     key_flag('pause', 'clear');
-
-    sides = get_eye_side_mapping(cfg, dominant_eye);
-    calib_state = [];   % carried from block to block (and from practice, see below)
-    cfg.text_only_side = sides.dominant_screen_half;
-    if strcmp(session_type, 'main')
-        practice_file = fullfile(data_dir, sprintf('p%d_practice.mat', participant_id));
-        if ~isfile(practice_file)
-            error('run_experiment_session:noPractice', ...
-                'No practice file for participant %d. Run the practice session first.', participant_id);
-        end
-        P = load(practice_file);
-        if isfield(P.practice, 'calib_state')
-            calib_state = P.practice.calib_state;   % start block 1 where practice ended
-        end
-        cfg.face_contrast = cfg.unaware_contrast_fraction * P.practice.contrast_base;
-        cfg.forced_face_report_mode = 'all';   % 'all' | 'unaware_only' | 'none'
-        fprintf('Face contrast for ALL trials: %.3f\n', cfg.face_contrast);
-        if ~P.practice.passed
-            warning('This participant did not meet the practice criteria.');
-        end
-    end
-    fprintf('Dominant eye (%s) -> %s screen half (mask). Non-dominant -> %s screen half (face).\n', ...
-        dominant_eye, sides.dominant_screen_half, sides.nondominant_screen_half);
 
     frameImg = build_fusion_frame_texture(cfg, ppd);
     frameTex = Screen('MakeTexture', win, frameImg);
@@ -170,32 +149,91 @@ end
     faceTextures = preload_face_textures(win, cfg);
     maskTextures = preload_mask_textures(win, cfg);
 
-    if strcmp(session_type, 'practice')
-        run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, sides, ...
-            maskTextures, participant_id, dominant_eye, data_dir, timestamp);
-        et_shutdown();
+    %% ---- stand-alone tests (no dominant eye needed) ----
+    if strcmp(session_type, 'eyedom')
+        dominant_eye_result = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, ...
+            maskTextures, participant_id, data_dir, timestamp);
         Screen('CloseAll');
         sca;
-        fprintf('\nPractice session finished.\n');
+        if isempty(dominant_eye_result)
+            fprintf('\nEye dominance test finished. The dominant eye could not be determined.\n');
+        else
+            fprintf('\nEye dominance test finished. Dominant eye: %s\n', dominant_eye_result);
+        end
         return;
     end
-    if strcmp(session_type, 'eyedom')
-    dominant_eye_result = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, ...
-        maskTextures, participant_id, data_dir, timestamp);
-    Screen('CloseAll');
-    sca;
-    fprintf('\nEye dominance test finished. Dominant eye: %s\n', dominant_eye_result);
-    return;
-end
     if strcmp(session_type, 'samediff')
-    run_arrow_samediff_task(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, ...
-        participant_id, data_dir, timestamp);
-    Screen('CloseAll');
-    sca;
-    fprintf('\nSame/different arrow task finished.\n');
-    return;
-end
-    
+        run_arrow_samediff_task(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, ...
+            participant_id, data_dir, timestamp);
+        Screen('CloseAll');
+        sca;
+        fprintf('\nSame/different arrow task finished.\n');
+        return;
+    end
+
+    %% ---- 'full' session, stages 1-2: same/different task, then eye dominance ----
+    if strcmp(session_type, 'full')
+        % stage 1: colour discrimination screen (accuracy per colour type is shown at its end)
+        run_arrow_samediff_task(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, ...
+            participant_id, data_dir, timestamp);
+        % stage 2: eye dominance (the dominant eye is shown at its end)
+        dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, ...
+            maskTextures, participant_id, data_dir, timestamp);
+        if isempty(dominant_eye)
+            error('run_experiment_session:noDominantEye', ...
+                ['The eye dominance test could not determine the dominant eye. ' ...
+                 'Run the eye dominance test again (session type eyedom), then start the practice session.']);
+        end
+    end
+
+    sides = get_eye_side_mapping(cfg, dominant_eye);
+    calib_state = [];   % carried from block to block (and from practice, see below)
+    cfg.text_only_side = sides.dominant_screen_half;
+    fprintf('Dominant eye (%s) -> %s screen half (mask). Non-dominant -> %s screen half (face).\n', ...
+        dominant_eye, sides.dominant_screen_half, sides.nondominant_screen_half);
+
+    %% ---- stages 3-4: QUEST, then RSVP practice ('practice' stops after this) ----
+    if ismember(session_type, {'practice','full'})
+        run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, sides, ...
+            maskTextures, participant_id, dominant_eye, data_dir, timestamp);
+        if strcmp(session_type, 'practice')
+            et_shutdown();
+            Screen('CloseAll');
+            sca;
+            fprintf('\nPractice session finished.\n');
+            return;
+        end
+    end
+
+    %% ---- stage 5: main experiment (loads the practice result) ----
+    practice_file = fullfile(data_dir, sprintf('p%d_practice.mat', participant_id));
+    if ~isfile(practice_file)
+        error('run_experiment_session:noPractice', ...
+            'No practice file for participant %d. Run the practice session first.', participant_id);
+    end
+    P = load(practice_file);
+    if isfield(P.practice, 'stopped_at_learning') && P.practice.stopped_at_learning
+        error('run_experiment_session:practiceIncomplete', ...
+            ['Practice for participant %d was ended early (RSVP criterion not reached), so the main ' ...
+             'experiment will not start. Run the practice session again.'], participant_id);
+    end
+    if isfield(P.practice, 'calib_state')
+        calib_state = P.practice.calib_state;   % start block 1 where practice ended
+    end
+    cfg.face_contrast = cfg.unaware_contrast_fraction * P.practice.contrast_base;
+    cfg.forced_face_report_mode = 'all';   % 'all' | 'unaware_only' | 'none'
+    fprintf('Face contrast for ALL trials: %.3f\n', cfg.face_contrast);
+    if ~P.practice.passed
+        warning('This participant did not meet the practice criteria.');
+    end
+
+    if strcmp(session_type, 'full')
+        write_main_log_headers(trial_log_path, probe_log_path, events_log_path, MAX_RSVP_ITEMS);
+        % EyeLink was last calibrated before QUEST: calibrate again at main block 1,
+        % exactly as a stand-alone 'main' session does
+        et_state('set', struct('calibrated', false));
+    end
+
     % calibration context: carries the CURRENT fusion geometry (centres,
     % frame rects, offsets) through the whole session; every screen draws
     % from it, so a recalibration anywhere updates everything after it.
@@ -455,4 +493,59 @@ function log_trial_events(events_log_path, participant_id, block_num, trial_num,
     for i = 1:numel(rows)
         append_csv_row(events_log_path, rows{i});
     end
+end
+
+
+
+function eye = read_saved_dominant_eye(data_dir, participant_id)
+% The dominant eye saved by the eye dominance test (p<ID>_eyedom.mat), or ''
+% if there is no usable saved result.
+    eye = '';
+    f = fullfile(data_dir, sprintf('p%d_eyedom.mat', participant_id));
+    if isfile(f)
+        try
+            S = load(f, 'eyedom');
+            if isfield(S, 'eyedom') && isfield(S.eyedom, 'dominant_eye') && ...
+                    ismember(S.eyedom.dominant_eye, {'left','right'})
+                eye = S.eyedom.dominant_eye;
+            end
+        catch
+        end
+    end
+end
+
+
+function write_main_log_headers(trial_log_path, probe_log_path, events_log_path, max_rsvp_items)
+% Create the three main-task CSV files and write their header rows.
+    trial_header = {'participant_id','block_num','attention','awareness','emotion', ...
+        'trial_num','dominant_eye','calibration_separation_px','left_frame_dy_px','right_frame_dy_px', ...
+        'n_targets_requested','n_targets_actual','n_items_total','n_nontargets', ...
+        'response','rt_s','timed_out','correct','is_catch', ...
+        'face_identity_id','face_gender','face_side', ...
+        'face_reported','face_report_side','face_report_rt_s', ...
+        'face_report_correct','exclude_aware_leak','face_contrast', ...
+        'trial_start_vbl','trial_rsvp_end_vbl'};
+    for i = 1:max_rsvp_items
+        trial_header{end+1} = sprintf('arrow%d_color', i); %#ok<AGROW>
+        trial_header{end+1} = sprintf('arrow%d_orientation', i); %#ok<AGROW>
+    end
+    % new column, placed LAST so all earlier column positions are unchanged:
+    % how many times C-triggered recalibration had run when this trial started
+    trial_header{end+1} = 'recalib_count';
+    % eye-tracking central-fixation check (status 'off' when not tracking)
+    trial_header = [trial_header, {'et_gate_status','et_gate_wait_s','et_gate_offset_x_deg','et_gate_offset_y_deg','et_gate_menu_count'}];
+    append_csv_row(trial_log_path, trial_header);
+
+    probe_header = {'participant_id','block_num','trial_num', ...
+        'probe1_label','probe1_rt_s','probe2_label','probe2_rt_s', ...
+        'metaawareness','metaawareness_rt_s','vividness','vividness_rt_s','emotionality','emotionality_rt_s', ...
+        'temporality','temporality_rt_s','current_concerns','current_concerns_rt_s', ...
+        'probe_index'};   % probe_index = 1st, 2nd, ... probe within the block (new column, last)
+    append_csv_row(probe_log_path, probe_header);
+
+    events_header = {'participant_id','block_num','trial_num','event_type', ...
+        'event_seq_num','color','value','onset_abs_time_s'};
+    append_csv_row(events_log_path, events_header);
+
+    fprintf('Trial log: %s\nProbe log: %s\nEvents log: %s\n', trial_log_path, probe_log_path, events_log_path);
 end

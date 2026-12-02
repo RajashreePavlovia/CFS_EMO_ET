@@ -28,9 +28,13 @@ function dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, fram
 % described in the cited procedure. [DECISION NEEDED if strict fidelity matters]
 %
 % OUTPUT
-%   dominant_eye - 'left' or 'right'
+%   dominant_eye - 'left' or 'right' ('' if it could not be determined, i.e.
+%                  one mask-eye condition had no correct, non-timeout trial)
 %
 % Saves data\p<ID>_eyedom.mat and data\p<ID>_eyedom_trials_<timestamp>.csv.
+%
+% END OF TEST: the dominant eye is displayed on screen and stays up until a
+% key is pressed (Esc aborts), so the experimenter can read it.
 
     KbName('UnifyKeyNames');
     escKey   = KbName('ESCAPE');
@@ -137,7 +141,10 @@ function dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, fram
     n_timeouts = sum(timed_out_flags);
     acc_overall = mean([results(valid).correct]);
 
-    if rt_ratio_left_over_right > 1
+    if isnan(rt_ratio_left_over_right)
+        % one mask-eye condition had no correct, non-timeout trials: no valid comparison
+        dominant_eye = '';
+    elseif rt_ratio_left_over_right > 1
         dominant_eye = 'left';
     else
         dominant_eye = 'right';
@@ -149,7 +156,11 @@ function dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, fram
     fprintf('RT ratio (left-mask mean RT / right-mask mean RT): %.3f\n', rt_ratio_left_over_right);
     fprintf('Timeouts (excluded from means): %d / %d\n', n_timeouts, n_trials);
     fprintf('Overall accuracy (non-timeout trials): %.0f%%\n', 100*acc_overall);
-    fprintf('--> Dominant eye (longer suppression when masked): %s\n', upper(dominant_eye));
+    if isempty(dominant_eye)
+        fprintf('--> Dominant eye could NOT be determined (no valid trials in one mask-eye condition).\n');
+    else
+        fprintf('--> Dominant eye (longer suppression when masked): %s\n', upper(dominant_eye));
+    end
 
     eyedom = struct('participant_id', participant_id, 'dominant_eye', dominant_eye, ...
         'rt_mask_left', rt_mask_left, 'rt_mask_right', rt_mask_right, ...
@@ -157,9 +168,18 @@ function dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, fram
         'n_timeouts', n_timeouts, 'accuracy', acc_overall, 'results', results, 'timestamp', timestamp);
     save(fullfile(data_dir, sprintf('p%d_eyedom.mat', participant_id)), 'eyedom');
 
-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, ...
-        {'Eye dominance test complete.', '', 'Please wait for the experimenter.'});
+    % --- result screen: stays up until a key is pressed (Esc aborts) ---
+    if isempty(dominant_eye)
+        result_lines = {'EYE DOMINANCE TEST COMPLETE', '', ...
+            'Dominant eye could NOT be determined.', '', ...
+            'Too few correct responses.', '', 'Press any key to continue.'};
+    else
+        result_lines = {'EYE DOMINANCE TEST COMPLETE', '', ...
+            'Dominant eye:', '', upper(dominant_eye), '', 'Press any key to continue.'};
+    end
+    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, result_lines);
     Screen('Flip', win);
+    wait_any_key_local();
 end
 
 
