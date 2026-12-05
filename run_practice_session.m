@@ -72,7 +72,7 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
     [faceTextures, identities] = load_practice_faces(win, cfg);
 
     MAX_RSVP_ITEMS = 20; % same generous upper bound used in run_experiment_session.m
-    log_path = fullfile(data_dir, sprintf('p%d_practice_trials_%s.csv', participant_id, timestamp));
+    log_path = fullfile(data_dir, sprintf('p%s_practice_trials_%s.csv', participant_id, timestamp));
     practice_header = {'participant_id','attempt','block_num','attention','awareness','phase','trial_num', ...
         'n_targets_actual','response','rt_s','timed_out','correct', ...
         'face_identity_id','face_gender','face_emotion','face_side','face_contrast', ...
@@ -85,7 +85,7 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
     append_csv_row(log_path, practice_header);
 
     % practice thought-probe log (one row per practice probe)
-    probe_log_path = fullfile(data_dir, sprintf('p%d_practice_probes_%s.csv', participant_id, timestamp));
+    probe_log_path = fullfile(data_dir, sprintf('p%s_practice_probes_%s.csv', participant_id, timestamp));
     append_csv_row(probe_log_path, {'participant_id','practice_block','probe1_label','probe1_rt_s', ...
         'probe2_label','probe2_rt_s','metaawareness','metaawareness_rt_s','vividness','vividness_rt_s', ...
         'emotionality','emotionality_rt_s','temporality','temporality_rt_s', ...
@@ -133,8 +133,8 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
         'contrast_base', contrast_base, ...
         'quest_easy', quest_hist.low, 'quest_hard', quest_hist.high, ...
         'timestamp', timestamp);
-    save(fullfile(data_dir, sprintf('p%d_quest.mat', participant_id)), 'quest');
-    fprintf('QUEST thresholds: easy-unaware %.3f, hard-unaware %.3f -> participant base contrast %.3f (saved: p%d_quest.mat)\n', ...
+    save(fullfile(data_dir, sprintf('p%s_quest.mat', participant_id)), 'quest');
+    fprintf('QUEST thresholds: easy-unaware %.3f, hard-unaware %.3f -> participant base contrast %.3f (saved: p%s_quest.mat)\n', ...
         quest_thr.low, quest_thr.high, contrast_base, participant_id);
 
     %% ================= PART 2: RSVP learning (single task) =================
@@ -273,7 +273,7 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
                     'contrast_base', contrast_base, ...
                     'quest_easy', quest_hist.low, 'quest_hard', quest_hist.high, ...
                     'calib_state', ctx.calib_state, 'timestamp', timestamp);
-                save(fullfile(data_dir, sprintf('p%d_practice.mat', participant_id)), 'practice');
+                save(fullfile(data_dir, sprintf('p%s_practice.mat', participant_id)), 'practice');
                 fprintf('Session ended during RSVP learning (QUEST result is saved, but not ready for the main task).\n');
                 return;
             end
@@ -290,7 +290,7 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
         'quest_easy', quest_hist.low, 'quest_hard', quest_hist.high, ...
         'calib_state', ctx.calib_state, ...
         'timestamp', timestamp);
-    save(fullfile(data_dir, sprintf('p%d_practice.mat', participant_id)), 'practice');
+    save(fullfile(data_dir, sprintf('p%s_practice.mat', participant_id)), 'practice');
 
     fprintf('\n================ PRACTICE COMPLETE ================\n');
     fprintf('Easy accuracy: %.0f%%, Hard accuracy: %.0f%%\n', 100*acc_easy, 100*acc_hard);

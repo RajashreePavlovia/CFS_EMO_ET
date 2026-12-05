@@ -37,13 +37,13 @@ function et_init(win, winRect, cfg, ppd, participant_id, session_type, data_dir)
     else
         sl = 'x';
     end
-    S.edf_name = sprintf('%s%03d%s', sl, mod(participant_id, 1000), datestr(now, 'HHMM'));
+    S.edf_name = sprintf('%s%03d%s', sl, mod(participant_number(participant_id), 1000), datestr(now, 'HHMM'));
 
     setappdata(0, 'cfs_et_cfg', E);      % read by cfs_draw_cal_target
     setappdata(0, 'cfs_et_geom', []);
 
     if strcmp(S.mode, 'dummy')
-        S.dummy_log = fullfile(data_dir, sprintf('p%d_eyelink_dummy_messages_%s.txt', participant_id, S.edf_name));
+        S.dummy_log = fullfile(data_dir, sprintf('p%s_eyelink_dummy_messages_%s.txt', participant_id, S.edf_name));
         fid = fopen(S.dummy_log, 'w');
         if fid > 0, fclose(fid); end
         et_state('set', S);
@@ -123,8 +123,8 @@ function et_init(win, winRect, cfg, ppd, participant_id, session_type, data_dir)
     if status ~= 0
         error('et_init:openFile', 'Could not open EDF file %s on the host (status %d).', S.edf_name, status);
     end
-    Eyelink('Command', sprintf('add_file_preamble_text "CFS emotion experiment, participant %d, %s session"', participant_id, session_type));
-    Eyelink('Message', sprintf('SESSION_START participant=%d session=%s ppd=%.4f', participant_id, session_type, ppd));
+    Eyelink('Command', sprintf('add_file_preamble_text "CFS emotion experiment, participant %s, %s session"', participant_id, session_type));
+    Eyelink('Message', sprintf('SESSION_START participant=%s session=%s ppd=%.4f', participant_id, session_type, ppd));
 
     et_state('set', S);
     fprintf('  EDF file on host: %s.edf\n', S.edf_name);

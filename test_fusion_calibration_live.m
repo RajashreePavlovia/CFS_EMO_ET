@@ -26,7 +26,7 @@ try
 
     [win, winRect, ppd, ~] = open_experiment_window(cfg);
 
-    test_participant_id = 1;
+    test_participant_id = '1';
     test_block_num = 1;
 
     separation_px = run_fusion_calibration(win, cfg, ppd, test_block_num, test_participant_id);

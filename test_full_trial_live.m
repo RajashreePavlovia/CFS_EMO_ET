@@ -42,7 +42,7 @@ try
     frameTex = Screen('MakeTexture', win, frameImg);
     frameSizePx = size(frameImg, 1);
 
-    separation_px = run_fusion_calibration(win, cfg, ppd, 1, 1);
+    separation_px = run_fusion_calibration(win, cfg, ppd, 1, '1');
     centers = compute_frame_centers(winRect, separation_px);
     frameDestRects = struct();
     frameDestRects.left  = CenterRectOnPoint([0 0 frameSizePx frameSizePx], centers.left(1),  centers.left(2));

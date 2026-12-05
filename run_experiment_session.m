@@ -66,9 +66,12 @@
 
 try
     %% ---- participant setup (before any window opens) ----
-    participant_id = input('Participant ID (integer): ');
-    if isempty(participant_id) || ~isnumeric(participant_id)
-        error('run_experiment_session:badInput', 'Participant ID must be a number.');
+    % text or number, e.g. S01 or 4. Used in file names and CSVs, so only
+    % letters, digits, _ and - are allowed. Type it the same way every session.
+    participant_id = strtrim(input('Participant ID (e.g. S01): ', 's'));
+    if isempty(regexp(participant_id, '^[A-Za-z0-9_-]+$', 'once'))
+        error('run_experiment_session:badInput', ...
+            'Participant ID may contain only letters, digits, _ and - (no spaces).');
     end
 
     session_type_input = lower(strtrim(input('Session type (full/practice/main/eyedom/samediff): ', 's')));
@@ -113,9 +116,9 @@ try
 
     %% ---- output files ----
     timestamp = datestr(now, 'yyyymmdd_HHMMSS');
-    trial_log_path = fullfile(data_dir, sprintf('p%d_trials_%s.csv', participant_id, timestamp));
-    probe_log_path = fullfile(data_dir, sprintf('p%d_probes_%s.csv', participant_id, timestamp));
-    events_log_path = fullfile(data_dir, sprintf('p%d_events_%s.csv', participant_id, timestamp));
+    trial_log_path = fullfile(data_dir, sprintf('p%s_trials_%s.csv', participant_id, timestamp));
+    probe_log_path = fullfile(data_dir, sprintf('p%s_probes_%s.csv', participant_id, timestamp));
+    events_log_path = fullfile(data_dir, sprintf('p%s_events_%s.csv', participant_id, timestamp));
 
     MAX_RSVP_ITEMS = 20; % generous upper bound on sequence length; unused columns for shorter trials are left blank
     if strcmp(session_type, 'main')
@@ -188,7 +191,6 @@ try
 
     sides = get_eye_side_mapping(cfg, dominant_eye);
     calib_state = [];   % carried from block to block (and from practice, see below)
-    cfg.text_only_side = sides.dominant_screen_half;
     fprintf('Dominant eye (%s) -> %s screen half (mask). Non-dominant -> %s screen half (face).\n', ...
         dominant_eye, sides.dominant_screen_half, sides.nondominant_screen_half);
 
@@ -206,15 +208,15 @@ try
     end
 
     %% ---- stage 5: main experiment (loads the practice result) ----
-    practice_file = fullfile(data_dir, sprintf('p%d_practice.mat', participant_id));
+    practice_file = fullfile(data_dir, sprintf('p%s_practice.mat', participant_id));
     if ~isfile(practice_file)
         error('run_experiment_session:noPractice', ...
-            'No practice file for participant %d. Run the practice session first.', participant_id);
+            'No practice file for participant %s. Run the practice session first.', participant_id);
     end
     P = load(practice_file);
     if isfield(P.practice, 'stopped_at_learning') && P.practice.stopped_at_learning
         error('run_experiment_session:practiceIncomplete', ...
-            ['Practice for participant %d was ended early (RSVP criterion not reached), so the main ' ...
+            ['Practice for participant %s was ended early (RSVP criterion not reached), so the main ' ...
              'experiment will not start. Run the practice session again.'], participant_id);
     end
     if isfield(P.practice, 'calib_state')
@@ -225,7 +227,7 @@ try
     fprintf('Face contrast for ALL trials: %.3f\n', cfg.face_contrast);
     % eye tracking: everything needed to interpret this EDF file on its own
     % (two short messages: the EyeLink host truncates messages longer than ~250 characters)
-    et_msg('SESSION_INFO participant=%d dominant_eye=%s mask_screen_half=%s face_screen_half=%s face_contrast=%.4f', ...
+    et_msg('SESSION_INFO participant=%s dominant_eye=%s mask_screen_half=%s face_screen_half=%s face_contrast=%.4f', ...
         participant_id, dominant_eye, sides.dominant_screen_half, sides.nondominant_screen_half, cfg.face_contrast);
     et_msg('SESSION_GEOMETRY viewing_cm=%.1f screen_cm=%.1fx%.1f frame_deg=%.2f face_deg=%.2fx%.2f face_ecc_deg=%.2f', ...
         cfg.viewing_distance_cm, cfg.screen_width_cm, cfg.screen_height_cm, cfg.fusion_frame_deg, ...
@@ -253,7 +255,7 @@ try
     schedule = generate_block_schedule(cfg, participant_id);
     % keep the exact settings and trial schedule (incl. rng seed) of this session next to the data
     try
-        save(fullfile(data_dir, sprintf('p%d_main_config_schedule_%s.mat', participant_id, datestr(now, 'yyyymmdd_HHMM'))), 'cfg', 'schedule');
+        save(fullfile(data_dir, sprintf('p%s_main_config_schedule_%s.mat', participant_id, datestr(now, 'yyyymmdd_HHMM'))), 'cfg', 'schedule');
     catch save_err
         warning('Could not save the config/schedule file: %s', save_err.message);
     end
@@ -363,10 +365,8 @@ try
             probe_fired = ~isempty(probe_idx);
             if probe_fired
                 fprintf('  -- Probe %d of %d --\n', probe_idx, numel(block.probe_trials));
-                probe_cfg = cfg;
-                probe_cfg.text_only_side = sides.dominant_screen_half;
                 et_msg('PROBE_START block=%d trial=%d probe=%d', b, t, probe_idx);
-                probe_result = run_probe_sequence(win, probe_cfg, winRect, frameTex, ctx.frameDestRects, ppd, schedule.probe1_order);
+                probe_result = run_probe_sequence(win, cfg, winRect, frameTex, ctx.frameDestRects, ppd, schedule.probe1_order);
                 et_msg('PROBE_END block=%d trial=%d probe=%d', b, t, probe_idx);
                 append_csv_row(probe_log_path, { ...
                     participant_id, b, t, ...
@@ -527,7 +527,7 @@ function eye = read_saved_dominant_eye(data_dir, participant_id)
 % The dominant eye saved by the eye dominance test (p<ID>_eyedom.mat), or ''
 % if there is no usable saved result.
     eye = '';
-    f = fullfile(data_dir, sprintf('p%d_eyedom.mat', participant_id));
+    f = fullfile(data_dir, sprintf('p%s_eyedom.mat', participant_id));
     if isfile(f)
         try
             S = load(f, 'eyedom');

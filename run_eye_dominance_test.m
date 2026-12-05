@@ -78,7 +78,7 @@ function dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, fram
     mask_eye_seq = generate_max_run_sequence({'left','right'}, n_trials, 3);
     face_side_seq = generate_max_run_sequence({'left','right'}, n_trials, 3);
 
-    log_path = fullfile(data_dir, sprintf('p%d_eyedom_trials_%s.csv', participant_id, timestamp));
+    log_path = fullfile(data_dir, sprintf('p%s_eyedom_trials_%s.csv', participant_id, timestamp));
     append_csv_row(log_path, {'participant_id','trial_num','mask_eye','target_eye','face_side', ...
         'face_identity_id','face_gender','face_emotion','response_side','correct','rt_s','timed_out'});
 
@@ -166,7 +166,7 @@ function dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, fram
         'rt_mask_left', rt_mask_left, 'rt_mask_right', rt_mask_right, ...
         'rt_ratio_left_over_right', rt_ratio_left_over_right, ...
         'n_timeouts', n_timeouts, 'accuracy', acc_overall, 'results', results, 'timestamp', timestamp);
-    save(fullfile(data_dir, sprintf('p%d_eyedom.mat', participant_id)), 'eyedom');
+    save(fullfile(data_dir, sprintf('p%s_eyedom.mat', participant_id)), 'eyedom');
 
     % --- result screen: stays up until a key is pressed (Esc aborts) ---
     if isempty(dominant_eye)

@@ -87,7 +87,7 @@ function [accuracy, passed] = run_arrow_samediff_task(win, winRect, cfg, ifi, pp
     trial_list = trial_list(randperm(numel(trial_list)));
     n_trials = numel(trial_list);
 
-    log_path = fullfile(data_dir, sprintf('p%d_samediff_trials_%s.csv', participant_id, timestamp));
+    log_path = fullfile(data_dir, sprintf('p%s_samediff_trials_%s.csv', participant_id, timestamp));
     append_csv_row(log_path, {'participant_id','trial_num','color1','color2','is_same_actual', ...
         'response','correct','rt_s','timed_out'});
 
@@ -201,7 +201,7 @@ function [accuracy, passed] = run_arrow_samediff_task(win, winRect, cfg, ifi, pp
             pct_text(rows(i).accuracy_pct), rows(i).n_correct, rows(i).n_valid);
     end
 
-    summary_path = fullfile(data_dir, sprintf('p%d_samediff_summary_%s.csv', participant_id, timestamp));
+    summary_path = fullfile(data_dir, sprintf('p%s_samediff_summary_%s.csv', participant_id, timestamp));
     append_csv_row(summary_path, {'participant_id','group','label','n_valid','n_correct','accuracy_pct'});
     for i = 1:numel(rows)
         append_csv_row(summary_path, {participant_id, rows(i).group, rows(i).label, ...
@@ -211,7 +211,7 @@ function [accuracy, passed] = run_arrow_samediff_task(win, winRect, cfg, ifi, pp
     samediff = struct('participant_id', participant_id, 'n_trials', n_trials, ...
         'accuracy', accuracy, 'pass_threshold', pass_threshold, 'passed', passed, ...
         'breakdown', rows, 'timestamp', timestamp);
-    save(fullfile(data_dir, sprintf('p%d_samediff.mat', participant_id)), 'samediff');
+    save(fullfile(data_dir, sprintf('p%s_samediff.mat', participant_id)), 'samediff');
 
     % --- results screen: stays up until a key is pressed (Esc = stop here) ---
     lines = {'COLOR TASK RESULTS', ''};

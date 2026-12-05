@@ -7,7 +7,7 @@ function order = build_probe1_order(cfg, participant_id)
 %
 % INPUT
 %   cfg            - struct from config_experiment()
-%   participant_id - positive integer participant number
+%   participant_id - text ID (e.g. 'S07') or number; see participant_number.m
 %
 % OUTPUT
 %   order - 1x5 cell array giving cfg.probe1_options in the on-screen
@@ -21,6 +21,6 @@ function order = build_probe1_order(cfg, participant_id)
 
     opts = cfg.probe1_options;
     n = numel(opts);
-    shift = mod(participant_id - 1, n); % participant 1 -> shift 0, participant 2 -> shift 1, ...
+    shift = mod(participant_number(participant_id) - 1, n); % participant 1 -> shift 0, participant 2 -> shift 1, ...
     order = opts([ (shift+1):n, 1:shift ]);
 end

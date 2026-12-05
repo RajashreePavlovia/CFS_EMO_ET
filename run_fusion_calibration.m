@@ -193,12 +193,17 @@ function [separation_px, offsets, state] = run_fusion_calibration(win, cfg, ppd,
         else
             prompt = 'Adjust until the two frames fuse, then press space.';
         end
-        statusStr = sprintf(['Participant %d | Block %d | separation %d px | vertical offset %d px | MOVING: %s\n' ...
+        statusStr = sprintf(['Participant %s | Block %d | separation %d px | vertical offset %d px | MOVING: %s\n' ...
             '%s\n' ...
             'Left/Right = 1 px   Up/Down = 5 px   W/S = up/down   Tab = switch frame   (hold keys to go faster)'], ...
             participant_id, block_num, round(effSep), round(vertDiff), modeNames{mode}, prompt);
         Screen('TextSize', win, 16);
-        DrawFormattedText(win, statusStr, 'center', 20, [255 255 255]);
+        % shown above BOTH frames, so each eye sees it
+        for r = {leftDestRect, rightDestRect}
+            textRect = [r{1}(1), 0, r{1}(3), r{1}(2)];   % area above this frame
+            DrawFormattedText(win, statusStr, 'center', 'center', [255 255 255], ...
+                45, [], [], 1.2, [], textRect);
+        end
 
         Screen('Flip', win);
     end

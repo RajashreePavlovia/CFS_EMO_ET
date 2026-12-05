@@ -5,9 +5,8 @@ function [response, rt_s, timed_out, response_abs_time_s, face_report] = collect
 %   [response, rt_s, timed_out, response_abs_time_s, pause_requested] = collect_target_count_response(win, cfg, frameTex, frameDestRects, dominant_side)
 %
 % INPUTS (new)
-%   dominant_side - 'left' or 'right': which frameDestRects field to show
-%                    the prompt text in. Only the dominant eye's frame
-%                    gets the prompt (not duplicated in both) per request.
+%   dominant_side - kept so existing calls still work; no longer used, the
+%                    prompt is shown in both eyes' frames.
 %
 % OUTPUTS
 %   response             - 1-5 (double) if a valid key was pressed, [] if timed out
@@ -19,14 +18,6 @@ function [response, rt_s, timed_out, response_abs_time_s, face_report] = collect
 %                            while waiting for the response (sticky flag;
 %                            does not interrupt response collection itself)
 %
-% NOTE: an earlier version of this function drew the prompt text centered
-% on the WHOLE window (DrawFormattedText sx='center' with no per-half
-% positioning), which doesn't correctly duplicate per-eye the way every
-% other screen in this codebase does -- it would have landed ambiguously
-% near the boundary between the two eye regions. Fixed here to draw only
-% in the dominant eye's actual frame position, matching the pattern used
-% in draw_probe_screen.m.
-
 % SAFETY EXIT: pressing Escape throws 'collect_target_count_response:userAbort'
 % instead of hanging -- calling scripts should catch this with sca() (all
 % the test_*_live.m scripts already do).
@@ -41,9 +32,11 @@ function [response, rt_s, timed_out, response_abs_time_s, face_report] = collect
     Screen('DrawTexture', win, frameTex, [], frameDestRects.right, 0, 0);
     Screen('TextSize', win, 14);
 
-    domRect = frameDestRects.(dominant_side);
-    textX = domRect(1) + 70;
-    DrawFormattedText(win, 'How many targets? (1-5)', textX, 'center', [0 0 0]);
+    % prompt centred in BOTH eyes' frames
+    for eye = {'left', 'right'}
+        DrawFormattedText(win, 'How many targets? (1-5)', 'center', 'center', [0 0 0], ...
+            [], [], [], [], [], frameDestRects.(eye{1}));
+    end
     prompt_vbl = Screen('Flip', win);
     et_msg('COUNT_PROMPT_ON vbl=%.6f', prompt_vbl);
 
