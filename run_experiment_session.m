@@ -329,6 +329,13 @@ try
             face_report_correct = result.face_report.reported && strcmp(result.face_report.side, trial.face_side);
             exclude_aware_leak = strcmpi(block.awareness, 'unaware') && ~result.is_catch && face_report_correct;
 
+            % perceptual awareness rating; side accuracy regardless of the rating
+            face_pas = NaN;  face_location_correct = NaN;
+            if isfield(result.face_report, 'pas')
+                face_pas = result.face_report.pas;
+                face_location_correct = strcmp(result.face_report.side, trial.face_side);
+            end
+
             append_csv_row(trial_log_path, [{ ...
                 participant_id, b, block.attention, block.awareness, block.emotion, t, ...
                 dominant_eye, trial_eff_sep, trial_left_dy, trial_right_dy, ...
@@ -342,7 +349,8 @@ try
                 arrow_seq_to_csv_cells(trial.arrow_seq, MAX_RSVP_ITEMS), ...
                 {trial_recalib_ct}, ...
                 {result.et_gate.status, result.et_gate.wait_s, result.et_gate.offset_x_deg, ...
-                 result.et_gate.offset_y_deg, result.et_gate.n_menu}]);
+                 result.et_gate.offset_y_deg, result.et_gate.n_menu}, ...
+                {face_pas, face_location_correct}]);
 
             fprintf('  Trial %d/%d: targets=%d/%d, response=%s, correct=%d%s\n', ...
                 t, n_trials, result.n_targets_actual, result.n_targets_requested, ...
@@ -498,8 +506,12 @@ function log_trial_events(events_log_path, participant_id, block_num, trial_num,
     end
     rows{end+1} = {participant_id, block_num, trial_num, 'response', 1, '', response_value, result.response_abs_time_s};
 
-    if result.face_report.reported
+    has_pas = isfield(result.face_report, 'pas');
+    if result.face_report.reported || has_pas
         rows{end+1} = {participant_id, block_num, trial_num, 'face_report', 1, '', result.face_report.side, result.face_report.report_abs_time_s};
+    end
+    if has_pas
+        rows{end+1} = {participant_id, block_num, trial_num, 'face_pas', 1, '', result.face_report.pas, result.face_report.report_abs_time_s};
     end
 
     rows{end+1} = {participant_id, block_num, trial_num, 'iti_onset', 1, '', '', result.iti_onset_vbl};
@@ -548,6 +560,8 @@ function write_main_log_headers(trial_log_path, probe_log_path, events_log_path,
     trial_header{end+1} = 'recalib_count';
     % eye-tracking central-fixation check (status 'off' when not tracking)
     trial_header = [trial_header, {'et_gate_status','et_gate_wait_s','et_gate_offset_x_deg','et_gate_offset_y_deg','et_gate_menu_count'}];
+    % perceptual awareness scale (new columns, last)
+    trial_header = [trial_header, {'face_pas','face_location_correct'}];
     append_csv_row(trial_log_path, trial_header);
 
     probe_header = {'participant_id','block_num','trial_num', ...

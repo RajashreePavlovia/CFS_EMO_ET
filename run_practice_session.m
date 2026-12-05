@@ -81,6 +81,7 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
         practice_header{end+1} = sprintf('arrow%d_color', i); %#ok<AGROW>
         practice_header{end+1} = sprintf('arrow%d_orientation', i); %#ok<AGROW>
     end
+    practice_header{end+1} = 'face_pas';   % 1-4, learning rows only (new column, last)
     append_csv_row(log_path, practice_header);
 
     % practice thought-probe log (one row per practice probe)
@@ -137,6 +138,8 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
         quest_thr.low, quest_thr.high, contrast_base, participant_id);
 
     %% ================= PART 2: RSVP learning (single task) =================
+    ctx = show_face_pas_intro(win, cfg, frameTex, winRect, ctx, ppd);   % face response changes after QUEST
+
     learn_conditions = struct('attention', {'low','low','high','high'}, ...
                                'awareness', {'aware','unaware','aware','unaware'});
 
@@ -381,6 +384,27 @@ function ctx = show_face_question_intro(win, cfg, frameTex, winRect, ctx, ppd)
 end
 
 
+function ctx = show_face_pas_intro(win, cfg, frameTex, winRect, ctx, ppd)
+% Explains the one-key side + visibility response, shown after QUEST and
+% before the first RSVP learning block.
+    intro = {'NEW FACE QUESTION', '', ...
+        'From now on, answer with ONE key: which side the face was on AND how easy it was to see.', '', ...
+        'Left hand = face on the LEFT. Right hand = face on the RIGHT.', '', ...
+        'If unsure of the side, guess. Use all ratings.', '', ...
+        'The next screen shows the keys.', '', 'Press any key to continue.'};
+    ctx = pwait(win, cfg, ppd, winRect, frameTex, ctx, intro);
+    % show the response screen itself (any key = continue, C = recalibrate)
+    ctx = wait_key_or_calib(win, cfg, ppd, winRect, ctx, ...
+        @(c) show_pas_example(win, cfg, frameTex, c.frameDestRects));
+end
+
+
+function show_pas_example(win, cfg, frameTex, frameDestRects)
+    draw_face_pas_screen(win, cfg, frameTex, frameDestRects);
+    Screen('Flip', win);
+end
+
+
 function [ctx, name] = wait_r_or_esc(win, cfg, ppd, winRect, frameTex, ctx, lines)
 % Experimenter screen: ONLY R (name = 'r') or Escape (name = 'esc') ends it.
 % Every other key (including C) is ignored, so a stray key press can no
@@ -498,6 +522,13 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
     q = QuestCreate(log10(cfg.quest_start_contrast), cfg.quest_prior_sd, cfg.quest_p_threshold, ...
         cfg.quest_beta, cfg.quest_delta, cfg.quest_gamma, 0.01, 4);
     q.normalizePdf = 1;
+    q_open = q;   % uncapped copy, used only to detect a threshold above 100% (see below)
+
+    % Contrast cannot exceed 100% (log10 = 0), so remove those impossible
+    % thresholds from the prior. Without this the estimate can climb far above
+    % 100%, and later successes do not lower the contrast on screen.
+    q.pdf(q.tGuess + q.x > 0) = 0;
+    q.pdf = q.pdf / sum(q.pdf);
 
     if strcmpi(attn, 'low')
         pool = cfg.low_load_target_counts;
@@ -516,7 +547,11 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
     while true
         n = n + 1;
 
-        t_log = QuestQuantile(q);
+        if n == 1
+            t_log = log10(cfg.quest_start_contrast);   % first trial at the initial contrast (100%)
+        else
+            t_log = QuestQuantile(q);
+        end
         t_log = min(0, max(t_log, log10(cfg.quest_min_contrast)));   % 1% .. 100% contrast
         alpha = 10 ^ t_log;
 
@@ -546,6 +581,7 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
         report  = ask_face_side(win, cfg, frameTex, winRect, ctx.frameDestRects, ppd);
         success = strcmp(report, face_side);
         q = QuestUpdate(q, t_log, double(success));
+        q_open = QuestUpdate(q_open, t_log, double(success));
 
         contrasts(end+1) = alpha;            %#ok<AGROW>
         successes(end+1) = double(success);  %#ok<AGROW>
@@ -573,14 +609,16 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
     end
 
     t_est = QuestMean(q);
-    if t_est >= 0
+    above_ceiling = QuestMean(q_open) >= 0;
+    if above_ceiling
         warning('run_practice_session:questCeiling', ...
-            'QUEST estimate is at or above 100%% contrast (%s load) - this participant may not reach the criterion even at full contrast.', attn);
+            'QUEST (%s load): performance points to a threshold at or above 100%% contrast. Do NOT treat this threshold as valid; check the setup and rerun.', attn);
     end
     thr_alpha = min(1, 10 ^ t_est);
     fprintf('  QUEST (%s load): threshold = %.3f (log10 %.3f), SD = %.3f, %d trials\n', ...
         attn, thr_alpha, t_est, QuestSd(q), n);
-    qh = struct('contrast', contrasts, 'success', successes, 'log10_estimate', t_est, 'sd', QuestSd(q));
+    qh = struct('contrast', contrasts, 'success', successes, 'log10_estimate', t_est, 'sd', QuestSd(q), ...
+        'above_ceiling', above_ceiling);
 end
 
 
@@ -631,11 +669,15 @@ end
 
 
 function log_practice_trial(log_path, participant_id, attempt, b, attn, awr, phase, t, trial, res, alpha, quest_report, quest_success, max_items)
+    pas = NaN;
+    if isfield(res.face_report, 'pas')
+        pas = res.face_report.pas;
+    end
     append_csv_row(log_path, [{participant_id, attempt, b, attn, awr, phase, t, ...
         res.n_targets_actual, res.response, res.rt_s, res.timed_out, res.correct, ...
         trial.face_identity_id, trial.face_gender, trial.face_emotion, trial.face_side, alpha, ...
         res.face_report.reported, res.face_report.side, quest_report, quest_success}, ...
-        arrow_seq_to_csv_cells(trial.arrow_seq, max_items)]);
+        arrow_seq_to_csv_cells(trial.arrow_seq, max_items), {pas}]);
 end
 
 

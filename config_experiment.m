@@ -201,11 +201,26 @@ cfg.quest_beta = 3.5;
 cfg.quest_delta = 0.02;
 cfg.quest_gamma = 0.05;                 % guess rate is near 0 because "did not see" is an option
 cfg.quest_min_trials = 20;
-cfg.quest_max_trials = 50;
+cfg.quest_max_trials = 80;
 cfg.quest_sd_stop = 0.15;               % stop early once the estimate is this stable
 cfg.quest_min_contrast = 0.01;
 cfg.unaware_contrast_fraction = 0.5;    % main-task contrast = this x participant threshold
 cfg.keys.quest_none_key = 'DownArrow';  % "did not see a face"
+
+%% ---- Face report in RSVP practice and main task (NOT QUEST) -------------
+% Side + 4-level perceptual awareness scale in one key press, after
+% Matthews et al. (2018), Phil Trans R Soc B 373:20170352, Exp. 3.
+% Left hand = face on the LEFT, right hand = RIGHT. 4 = easy to see,
+% 1 = hard to see. The response screen is graphic (draw_face_pas_screen.m).
+cfg.keys.pas_left  = {'a','s','d','f'};
+cfg.keys.pas_left_ratings  = [4 3 2 1];   % A = easy to see ... F = hard to see
+cfg.keys.pas_right = {'h','j','k','l'};
+cfg.keys.pas_right_ratings = [4 3 2 1];   % H = easy to see ... L = hard to see
+cfg.pas_side_labels  = {'L','R'};       % centre boxes: left panel, right panel
+cfg.pas_top_label    = 'easy to see';   % next to rating 4
+cfg.pas_bottom_label = 'hard to see';   % next to rating 1
+cfg.pas_screen_width_frac = 0.84;       % width of the graphic as a fraction of the fusion frame
+cfg.pas_seen_min = 2;   % rating >= this counts as "face seen" (face_reported, aware-leak exclusion)
 
 %% ---- Probe 1 options (fixed set; per-participant order is counterbalanced) --
 cfg.probe1_options = {'on-task','SDT','TRI','SIT','blank-mind'};

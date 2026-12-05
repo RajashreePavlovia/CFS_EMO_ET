@@ -18,9 +18,6 @@ function ctx = show_main_instructions(win, cfg, frameTex, winRect, ctx, ppd)
     KbName('UnifyKeyNames');
     backKey = KbName('BackSpace');
 
-    leftLbl  = key_label(cfg.keys.face_report_keys.left);
-    rightLbl = key_label(cfg.keys.face_report_keys.right);
-    noneLbl  = key_label(cfg.keys.quest_none_key);
     pauseLbl = key_label(cfg.keys.pause_key);
     calibLbl = key_label(cfg.keys.calib_key);
 
@@ -33,11 +30,11 @@ function ctx = show_main_instructions(win, cfg, frameTex, winRect, ctx, ppd)
 
     pages{end+1} = { ...
         'FACE QUESTION', '', ...
-        'After you report the number of targets, you will always be asked: "Where was the face?"', '', ...
-        sprintf('%s = LEFT', leftLbl), ...
-        sprintf('%s = RIGHT', rightLbl), ...
-        sprintf('%s = did NOT see a face', noneLbl), '', ...
-        'If you did not see a face, do not guess.'};
+        'After you report the number of targets, answer with ONE key: which side the face was on AND how easy it was to see.', '', ...
+        'If unsure of the side, guess. Use all ratings.', '', ...
+        'The next screen shows the keys.'};
+
+    pages{end+1} = 'pas_screen';   % the graphic response screen itself
 
     pages{end+1} = { ...
         'THOUGHT QUESTIONS', '', ...
@@ -55,11 +52,15 @@ function ctx = show_main_instructions(win, cfg, frameTex, winRect, ctx, ppd)
     i = 1;
     while i <= n_pages
         lines = pages{i};
-        if i < n_pages
+        if iscell(lines) && i < n_pages
             lines = [lines, {'', 'Press any key to continue.'}];
         end
-        [ctx, ~, keyCode] = wait_key_or_calib(win, cfg, ppd, winRect, ctx, ...
-            @(c) flip_probe_screen(win, cfg, frameTex, winRect, c.frameDestRects, ppd, lines));
+        if ischar(lines)
+            draw_fn = @(c) show_pas_example(win, cfg, frameTex, c.frameDestRects);
+        else
+            draw_fn = @(c) flip_probe_screen(win, cfg, frameTex, winRect, c.frameDestRects, ppd, lines);
+        end
+        [ctx, ~, keyCode] = wait_key_or_calib(win, cfg, ppd, winRect, ctx, draw_fn);
 
         if keyCode(backKey)
             i = max(1, i - 1);
@@ -67,6 +68,12 @@ function ctx = show_main_instructions(win, cfg, frameTex, winRect, ctx, ppd)
             i = i + 1;
         end
     end
+end
+
+
+function show_pas_example(win, cfg, frameTex, frameDestRects)
+    draw_face_pas_screen(win, cfg, frameTex, frameDestRects);
+    Screen('Flip', win);
 end
 
 

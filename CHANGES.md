@@ -1,5 +1,31 @@
 # CFS_emo - changes
 
+## Response screen: rating order and letter L
+- A / H = rating 4 (easy to see), S / J = 3, D / K = 2, F / L = 1 (hard to see).
+- The letter L is drawn from solid bars. Not run in MATLAB.
+
+## Graphic face response screen
+- New draw_face_pas_screen.m (replaces the text screen and face_pas_key_lines.m).
+- Keys changed: A S D F = LEFT rated 1 2 3 4; H J K L = RIGHT rated 1 2 3 4.
+- Modified: config_experiment.m, ask_face_pas.m, run_practice_session.m, show_main_instructions.m. Not run in MATLAB.
+
+## QUEST fix
+- Prior limited to thresholds <= 100% contrast; first trial fixed at 100%.
+- Warning and quest_hist.above_ceiling if performance points to a threshold above 100%.
+- cfg.quest_max_trials 50 -> 80.
+- Modified: run_practice_session.m, config_experiment.m. Not run in MATLAB.
+
+## Face report: side + perceptual awareness scale in one key (RSVP practice and main task)
+- After Matthews et al. (2018). A S D F = LEFT, rated 4 3 2 1; J K L ; = RIGHT, rated 1 2 3 4.
+- QUEST is unchanged: ask_face_side.m (LEFT / RIGHT / did not see), success = correct side.
+- New: ask_face_pas.m
+- Modified: config_experiment.m, run_full_trial.m, run_experiment_session.m, run_practice_session.m, show_main_instructions.m
+- face_report_side is the forced choice on every asked trial; face_reported = (PAS >= cfg.pas_seen_min).
+- face_report_rt_s is the RT of the single key press.
+- New last columns: trials CSV face_pas, face_location_correct; practice trials CSV face_pas.
+- Events CSV: new face_pas row. EyeLink message: PAS_RESPONSE.
+- NOT run in MATLAB or on hardware.
+
 Copy ALL .m files in this zip into your project folder (overwrite the 13 modified ones, add the 7 new ones).
 Nothing else in the project needs to change.
 

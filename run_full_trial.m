@@ -29,8 +29,8 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
 %       .iti_onset_vbl         (VBL time the post-response blank ITI began)
 %       .is_catch              (logical; true if a black square replaced the face this trial)
 %       .face_report           (struct from run_trial_stimulus_stream: .reported,
-%                                 .side, .report_abs_time_s -- only meaningful
-%                                 for unaware trials, see that function's docs)
+%                                 .side, .report_abs_time_s; after a forced face
+%                                 report also .pas, the 1-4 visibility rating)
 %       .pause_requested       (logical; true if the pause key was pressed
 %                                 anywhere during this trial's RSVP stream
 %                                 or response window)
@@ -111,12 +111,10 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
     % --- forced face-location report ---
     face_rt_prompt = NaN;
     if ask_now
-        [fr, fr_secs, face_rt_prompt] = ask_face_side(win, cfg, frameTex, [], frameDestRects, ppd);
-        if strcmp(fr, 'none')
-            stream_log.face_report = struct('reported', false, 'side', [], 'report_abs_time_s', fr_secs);
-        else
-            stream_log.face_report = struct('reported', true, 'side', fr, 'report_abs_time_s', fr_secs);
-        end
+        [fr, pas, fr_secs, face_rt_prompt] = ask_face_pas(win, cfg, frameTex, frameDestRects, ppd);
+        % side is the forced choice (always filled); "reported" (face seen) comes from the rating
+        stream_log.face_report = struct('reported', pas >= cfg.pas_seen_min, 'side', fr, ...
+            'report_abs_time_s', fr_secs, 'pas', pas);
     end
 
         % --- inter-trial interval (blank frames, no face/mask) ---
