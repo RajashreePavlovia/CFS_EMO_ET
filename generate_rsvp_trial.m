@@ -33,7 +33,11 @@ function seq = generate_rsvp_trial(cfg, load, n_targets)
 % size of the color/orientation pools), this errors clearly rather than
 % silently violating a constraint.
 
-    type_seq = build_type_sequence(n_targets);
+    N_fixed = [];
+    if isfield(cfg, 'rsvp_n_items') && ~isempty(cfg.rsvp_n_items)
+        N_fixed = cfg.rsvp_n_items;
+    end
+    type_seq = build_type_sequence(n_targets, N_fixed);
     N = numel(type_seq);
 
     if strcmpi(load, 'low')
@@ -71,23 +75,52 @@ function seq = generate_rsvp_trial(cfg, load, n_targets)
 end
 
 
-function type_seq = build_type_sequence(n_targets)
-% Build the target/non-target position pattern: 0-2 leading non-targets,
-% targets separated by 1-2 non-targets, 0-2 trailing non-targets.
-    type_seq = [];
-    n_lead = randi([0 2]);
-    type_seq = [type_seq, false(1, n_lead)];
-
-    for t = 1:n_targets
-        type_seq(end+1) = true; %#ok<AGROW>
-        if t < n_targets
-            gap = randi([1 2]);
-            type_seq = [type_seq, false(1, gap)]; %#ok<AGROW>
+function type_seq = build_type_sequence(n_targets, N_fixed)
+% Build the target/non-target position pattern.
+%   N_fixed empty : 0-2 leading non-targets, targets separated by 1-2 non-targets, 0-2 trailing (length varies).
+%   N_fixed given : EVERY trial has exactly N_fixed items. Targets are still separated by 1-2 non-targets; the
+%                   remaining non-targets are split at random between the start and the end of the trial. With few
+%                   targets that can mean more than 2 non-targets in a row at the start or end (it cannot be
+%                   otherwise: 1 target + at most 2 before and 2 after = 5 items, so a fixed length of 9+ needs longer runs).
+    if isempty(N_fixed)
+        type_seq = [];
+        n_lead = randi([0 2]);
+        type_seq = [type_seq, false(1, n_lead)];
+        for t = 1:n_targets
+            type_seq(end+1) = true; %#ok<AGROW>
+            if t < n_targets
+                gap = randi([1 2]);
+                type_seq = [type_seq, false(1, gap)]; %#ok<AGROW>
+            end
         end
+        n_trail = randi([0 2]);
+        type_seq = [type_seq, false(1, n_trail)];
+        return;
     end
 
-    n_trail = randi([0 2]);
-    type_seq = [type_seq, false(1, n_trail)];
+    min_core = n_targets + max(n_targets - 1, 0);   % all gaps = 1
+    if N_fixed < min_core
+        error('generate_rsvp_trial:tooShort', ...
+            'cfg.rsvp_n_items = %d is too small for %d targets (needs at least %d items).', N_fixed, n_targets, min_core);
+    end
+    core = true;
+    for t = 2:n_targets
+        core = [core, false(1, randi([1 2])), true]; %#ok<AGROW>
+        if numel(core) > N_fixed
+            break;
+        end
+    end
+    while numel(core) > N_fixed            % too many 2-gaps for this length: start over with some 1-gaps
+        core = true;
+        for t = 2:n_targets
+            room = N_fixed - numel(core) - (n_targets - t + 1) * 1 - (n_targets - t);   % keep later targets feasible
+            gap = 1 + (rand < 0.5 && room >= 1);
+            core = [core, false(1, gap), true]; %#ok<AGROW>
+        end
+    end
+    slack = N_fixed - numel(core);
+    n_lead = randi([0 slack]);
+    type_seq = [false(1, n_lead), core, false(1, slack - n_lead)];
 end
 
 

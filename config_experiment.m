@@ -39,6 +39,7 @@ cfg.fixation_cross_deg   = 0.5;            % size of that cross
 cfg.fixation_cross_thickness_deg = 0.06;
 cfg.iti_s                = 1.5;            % inter-trial interval within a block (changed from 1.5s)
 cfg.max_response_time_s  = 3.0;            % max time to report target count for a trial
+cfg.rsvp_n_items = 12;
 
 %% ---- RSVP arrow colors (RGB 0-255) -------------------------------------
 % Fill these in with your exact calibrated RGB values before running.

@@ -251,6 +251,12 @@ try
 
     %% ---- schedule ----
     schedule = generate_block_schedule(cfg, participant_id);
+    % keep the exact settings and trial schedule (incl. rng seed) of this session next to the data
+    try
+        save(fullfile(data_dir, sprintf('p%d_main_config_schedule_%s.mat', participant_id, datestr(now, 'yyyymmdd_HHMM'))), 'cfg', 'schedule');
+    catch save_err
+        warning('Could not save the config/schedule file: %s', save_err.message);
+    end
     n_blocks = numel(schedule.blocks);
 
     %% ---- main block loop ----
