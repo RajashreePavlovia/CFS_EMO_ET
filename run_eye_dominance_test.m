@@ -28,13 +28,17 @@ function dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, fram
 % described in the cited procedure. [DECISION NEEDED if strict fidelity matters]
 %
 % OUTPUT
-%   dominant_eye - 'left' or 'right' ('' if it could not be determined, i.e.
-%                  one mask-eye condition had no correct, non-timeout trial)
+%   dominant_eye - the FINAL dominant eye entered by the experimenter, 'left' or 'right'
 %
 % Saves data\p<ID>_eyedom.mat and data\p<ID>_eyedom_trials_<timestamp>.csv.
 %
-% END OF TEST: the dominant eye is displayed on screen and stays up until a
-% key is pressed (Esc aborts), so the experimenter can read it.
+% END OF TEST: the mean RT (ms) with the mask in each eye and the eye the test
+% suggests are shown on screen. The EXPERIMENTER then presses L or R to enter the
+% final dominant eye = the eye that will receive the CFS mask, and Return to
+% confirm (B = choose again; Esc aborts). That entry is what the function returns
+% and what is saved as eyedom.dominant_eye. The test's own suggestion and the
+% method ('rt_test_confirmed' / 'rt_test_overridden' / 'experimenter_entered',
+% the last when the test could not decide) are saved alongside it.
 
     KbName('UnifyKeyNames');
     escKey   = KbName('ESCAPE');
@@ -47,8 +51,8 @@ function dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, fram
     mask_hz = cfg.mask_update_hz;
     n_frames_per_mask = max(1, round(1/mask_hz / ifi));
 
-    EYEDOM_FACE_WIDTH_DEG  = 2.8;   % <-- ADJUST: this task's face width (local override)
-    EYEDOM_FACE_HEIGHT_DEG = 4.0;   % <-- ADJUST: this task's face height (local override)
+    EYEDOM_FACE_WIDTH_DEG  = 1.8;   % <-- ADJUST: this task's face width (local override)
+    EYEDOM_FACE_HEIGHT_DEG = 2.5;   % <-- ADJUST: this task's face height (local override)
 
     [faceTextures, identities] = load_eyedom_faces(win, cfg);
 
@@ -162,24 +166,94 @@ function dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, fram
         fprintf('--> Dominant eye (longer suppression when masked): %s\n', upper(dominant_eye));
     end
 
+    dominant_eye_test = dominant_eye;   % what the RT test suggests ('' if undecided)
+
     eyedom = struct('participant_id', participant_id, 'dominant_eye', dominant_eye, ...
+        'dominant_eye_test', dominant_eye_test, 'method', 'rt_test_unconfirmed', ...
         'rt_mask_left', rt_mask_left, 'rt_mask_right', rt_mask_right, ...
         'rt_ratio_left_over_right', rt_ratio_left_over_right, ...
         'n_timeouts', n_timeouts, 'accuracy', acc_overall, 'results', results, 'timestamp', timestamp);
-    save(fullfile(data_dir, sprintf('p%s_eyedom.mat', participant_id)), 'eyedom');
+    eyedom_file = fullfile(data_dir, sprintf('p%s_eyedom.mat', participant_id));
+    save(eyedom_file, 'eyedom');   % provisional save (test result only); overwritten below with the final choice
 
-    % --- result screen: stays up until a key is pressed (Esc aborts) ---
-    if isempty(dominant_eye)
-        result_lines = {'EYE DOMINANCE TEST COMPLETE', '', ...
-            'Dominant eye could NOT be determined.', '', ...
-            'Too few correct responses.', '', 'Press any key to continue.'};
+    % --- result screen + experimenter entry of the FINAL dominant eye ---
+    dominant_eye = ask_final_dominant_eye(win, winRect, cfg, frameTex, frameDestRects, ppd, ...
+        rt_mask_left, rt_mask_right, dominant_eye_test);
+
+    if isempty(dominant_eye_test)
+        method = 'experimenter_entered';
+    elseif strcmp(dominant_eye, dominant_eye_test)
+        method = 'rt_test_confirmed';
     else
-        result_lines = {'EYE DOMINANCE TEST COMPLETE', '', ...
-            'Dominant eye:', '', upper(dominant_eye), '', 'Press any key to continue.'};
+        method = 'rt_test_overridden';
     end
-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, result_lines);
-    Screen('Flip', win);
-    wait_any_key_local();
+    eyedom.dominant_eye = dominant_eye;
+    eyedom.method = method;
+    save(eyedom_file, 'eyedom');
+    fprintf('--> FINAL dominant eye (mask eye): %s  [test suggested: %s; %s]\n', upper(dominant_eye), ...
+        ternary(isempty(dominant_eye_test), 'none', upper(dominant_eye_test)), method);
+end
+
+
+function final_eye = ask_final_dominant_eye(win, winRect, cfg, frameTex, frameDestRects, ppd, ...
+    rt_left_s, rt_right_s, suggested)
+% Show the mean RTs (ms) and the test's suggestion; the experimenter presses L or R for the
+% eye that gets the mask, then Return to confirm (B = choose again). Esc aborts.
+    KbName('UnifyKeyNames');
+    escKey = KbName('ESCAPE');  kL = KbName('l');  kR = KbName('r');
+    kRet = KbName('Return');  kB = KbName('b');
+
+    if isnan(rt_left_s),  txt_l = 'no valid trials'; else, txt_l = sprintf('%.0f ms', 1000*rt_left_s);  end
+    if isnan(rt_right_s), txt_r = 'no valid trials'; else, txt_r = sprintf('%.0f ms', 1000*rt_right_s); end
+    if isempty(suggested)
+        sug_txt = 'Test could NOT decide.';
+    else
+        sug_txt = sprintf('Test suggests: %s eye (longer RT = stronger mask effect).', upper(suggested));
+    end
+
+    final_eye = '';
+    while isempty(final_eye)
+        lines = {'EYE DOMINANCE TEST COMPLETE', '', ...
+            sprintf('Mean RT, mask in LEFT eye:  %s', txt_l), ...
+            sprintf('Mean RT, mask in RIGHT eye: %s', txt_r), '', ...
+            sug_txt, '', ...
+            'EXPERIMENTER: which eye gets the MASK?', ...
+            'L = LEFT eye      R = RIGHT eye'};
+        draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
+        Screen('Flip', win);
+        choice = wait_for_keys_local([kL kR], escKey);
+
+        if choice == kL, cand = 'left'; else, cand = 'right'; end
+        lines = {'DOMINANT EYE (mask eye):', '', upper(cand), '', ...
+            'Return = confirm', 'B = choose again'};
+        draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
+        Screen('Flip', win);
+        c2 = wait_for_keys_local([kRet kB], escKey);
+        if any(c2 == kRet)
+            final_eye = cand;
+        end
+    end
+end
+
+
+function k = wait_for_keys_local(valid_codes, escKey)
+% Wait for one of the valid key codes; returns the code pressed. Esc aborts.
+    while KbCheck; end
+    k = [];
+    while isempty(k)
+        [down, ~, kc] = KbCheck;
+        if down
+            if kc(escKey)
+                error('run_eye_dominance_test:userAbort', 'User pressed Escape -- aborting.');
+            end
+            hit = valid_codes(kc(valid_codes));
+            if ~isempty(hit)
+                k = hit(1);
+            end
+        end
+        WaitSecs(0.001);
+    end
+    while KbCheck; end
 end
 
 

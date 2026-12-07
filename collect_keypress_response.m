@@ -1,8 +1,8 @@
-function [key_pressed, rt_s] = collect_keypress_response(valid_key_names, win)
+function [key_pressed, rt_s, resp_abs_s, raw_key] = collect_keypress_response(valid_key_names, win)
 % COLLECT_KEYPRESS_RESPONSE  Wait (indefinitely, no timeout) for one of a
 % specified set of keys to be pressed. Used by all the probe screens.
 %
-%   [key_pressed, rt_s] = collect_keypress_response(valid_key_names, win)
+%   [key_pressed, rt_s, resp_abs_s, raw_key] = collect_keypress_response(valid_key_names, win)
 %
 % INPUT
 %   valid_key_names - cell array of key labels, e.g. {'1','2','3','4','5'}
@@ -22,6 +22,8 @@ function [key_pressed, rt_s] = collect_keypress_response(valid_key_names, win)
 % OUTPUT
 %   key_pressed - the matched label from valid_key_names (e.g. '1', not '1!')
 %   rt_s        - response time in seconds from when this function was called
+%   resp_abs_s  - GetSecs-clock time of the keypress itself (same clock as the VBL times)
+%   raw_key     - the name KbName reported for the physical key (e.g. '1!'), for logging
 %
 % NOTE: untimed by design -- probes should not feel rushed.
 % SAFETY EXIT: pressing Escape throws 'collect_keypress_response:userAbort'.
@@ -65,6 +67,8 @@ function [key_pressed, rt_s] = collect_keypress_response(valid_key_names, win)
                     if startsWith(names{i}, valid_key_names{j})
                         key_pressed = valid_key_names{j};
                         rt_s = secs - startTime;
+                        resp_abs_s = secs;
+                        raw_key = names{i};
                         while KbCheck; end
                         return;
                     end

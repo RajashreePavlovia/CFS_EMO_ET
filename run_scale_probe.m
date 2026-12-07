@@ -1,4 +1,4 @@
-function [rating, rt_s] = run_scale_probe(win, cfg, winRect, frameTex, frameDestRects, ppd, question_text)
+function [rating, rt_s, ev] = run_scale_probe(win, cfg, winRect, frameTex, frameDestRects, ppd, question_text, name)
 % RUN_SCALE_PROBE  Generic 1-7 rating scale probe (used for both the
 % vividness index and the current-concerns index -- same response format,
 % different question text).
@@ -13,11 +13,12 @@ function [rating, rt_s] = run_scale_probe(win, cfg, winRect, frameTex, frameDest
 %   rating - integer 1-7
 %   rt_s   - response time in seconds
 
+    if nargin < 8 || isempty(name)
+        name = 'scale';   % question name used in the logs ('vivid' / 'concerns' from run_probe_sequence)
+    end
+
     lines = {question_text, '', '1 = low/not at all ... 7 = high/very much'};
 
-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
-    Screen('Flip', win);
-
-    [key, rt_s] = collect_keypress_response(cfg.keys.scale_keys, win);
+    [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, lines, cfg.keys.scale_keys, name);
     rating = str2double(key);
 end

@@ -40,7 +40,16 @@ function log = run_trial_stimulus_stream(win, cfg, ifi, ppd, trial, awareness, f
 %       .mask_events(1:M) - one entry per DISTINCT mask frame actually
 %                            shown (only populated for unaware trials):
 %                             .mask_id, .actual_onset_s
+%       .first_stream_vbl - VBL time of the FIRST frame of the stream (the true
+%                            onset of the face, the first arrow and the mask;
+%                            the same frame the EDF STIM_ONSET message refers to)
 %       .trial_end_vbl    - VBL time of the last frame of the RSVP stream
+%       .n_frames         - number of frames flipped in this stream
+%       .n_missed         - number of flips whose 'Missed' output was > 0
+%                            (PTB's deadline-miss report); should be 0
+%       .n_late_frames    - number of frame-to-frame VBL gaps > 1.5 x ifi
+%       .vbl_all          - VBL time of every frame of the stream (1 x n_frames)
+%                            (independent check from the VBL timestamps)
 %       .face_report      - struct: .reported (logical), .side ('left'/
 %                            'right'/[]), .report_abs_time_s (NaN if not
 %                            reported). Only meaningful for unaware
@@ -115,11 +124,31 @@ function log = run_trial_stimulus_stream(win, cfg, ifi, ppd, trial, awareness, f
     log.items = struct('is_target', {}, 'color', {}, 'orientation', {}, 'actual_onset_s', {});
     log.mask_events = struct('mask_id', {}, 'actual_onset_s', {});
     log.face_report = struct('reported', false, 'side', [], 'report_abs_time_s', NaN);
+    log.first_stream_vbl = NaN;
     log.pause_requested = false; % sticky flag: set true if the pause key is pressed at any point during this stream
 
     vbl_prev = vbl_start;
     last_item_idx = -1;
     last_mask_frame_idx = -1;
+
+    vbl_all = nan(1, total_frames);      % VBL of every flip in the stream
+    missed_all = nan(1, total_frames);   % PTB 'Missed' output of every flip
+
+    % Raise priority for the stream only. The onCleanup guard puts it back to
+    % 0 even if the stream is left through an error (e.g. Escape).
+    % (cfg.stream_priority = false switches this off -- used only by test_timing_diagnose.m)
+    use_priority = ~isfield(cfg, 'stream_priority') || cfg.stream_priority;
+    if use_priority
+        Priority(MaxPriority(win));
+        priority_guard = onCleanup(@() Priority(0)); %#ok<NASGU>
+    end
+
+    % DIAGNOSTIC SWITCH (only used by test_timing_diagnose.m; leave unset for real data):
+    % cfg.diag_stream_stage = 1 frames only | 2 + face | 3 + mask | 4 + arrows | 5 + KbCheck (= everything)
+    diag_stage = 5;
+    if isfield(cfg, 'diag_stream_stage')
+        diag_stage = cfg.diag_stream_stage;
+    end
 
     for f = 1:total_frames
         item_idx = min(n_items, floor((f-1) / cycle_frames) + 1);
@@ -132,20 +161,24 @@ function log = run_trial_stimulus_stream(win, cfg, ifi, ppd, trial, awareness, f
         Screen('DrawTexture', win, frameTex, [], frameDestRects.left, 0, 0);
         Screen('DrawTexture', win, frameTex, [], frameDestRects.right, 0, 0);
 
-        if is_catch
-            draw_catch_square(win, cfg, ppd, nondom_center, trial.face_side);
-        else
-            draw_face(win, faceTextures, cfg, ppd, nondom_center, ...
-                trial.face_identity_id, trial.face_gender, trial.face_emotion, trial.face_side);
+        if diag_stage >= 2
+            if is_catch
+                draw_catch_square(win, cfg, ppd, nondom_center, trial.face_side);
+            else
+                draw_face(win, faceTextures, cfg, ppd, nondom_center, ...
+                    trial.face_identity_id, trial.face_gender, trial.face_emotion, trial.face_side);
+            end
         end
 
         mask_frame_idx = -1;
         if is_unaware
             mask_frame_idx = min(numel(trial.mask_ids), floor((f-1) / n_frames_per_mask) + 1);
-            draw_mask(win, maskTextures, cfg, ppd, dom_center, trial.mask_ids(mask_frame_idx));
+            if diag_stage >= 3
+                draw_mask(win, maskTextures, cfg, ppd, dom_center, trial.mask_ids(mask_frame_idx));
+            end
         end
 
-        if show_arrow_this_frame
+        if show_arrow_this_frame && diag_stage >= 4
             % background patch drawn just behind the arrow so it stays
             % visible against the mask, then the arrow on top of that
             Screen('FillRect', win, backdrop_rgb, backdrop_rect_left);
@@ -157,7 +190,10 @@ function log = run_trial_stimulus_stream(win, cfg, ifi, ppd, trial, awareness, f
         % is drawn, so the mask is fully visible/unobstructed during the gap.
 
         % --- Escape (always) + pause key (sticky flag) + face-location report (unaware trials only) ---
-        [keyIsDown, secs, keyCode] = KbCheck;
+        keyIsDown = false;  secs = 0;  keyCode = [];
+        if diag_stage >= 5
+            [keyIsDown, secs, keyCode] = KbCheck;
+        end
         if keyIsDown
             if keyCode(escKey)
                 error('run_trial_stimulus_stream:userAbort', 'User pressed Escape -- aborting.');
@@ -181,11 +217,14 @@ function log = run_trial_stimulus_stream(win, cfg, ifi, ppd, trial, awareness, f
         end
 
         target_time = vbl_prev + (1 - 0.5) * ifi; % schedule for the very next frame
-        vbl = Screen('Flip', win, target_time);
+        [vbl, ~, ~, missed] = Screen('Flip', win, target_time);
         vbl_prev = vbl;
+        vbl_all(f) = vbl;
+        missed_all(f) = missed;
 
         if f == 1
             % first frame of the stream = onset of the face, the arrows and (unaware) the mask
+            log.first_stream_vbl = vbl;
             et_msg('STIM_ONSET vbl=%.6f face_side=%s', vbl, trial.face_side);
         end
 
@@ -199,9 +238,62 @@ function log = run_trial_stimulus_stream(win, cfg, ifi, ppd, trial, awareness, f
         if is_unaware && mask_frame_idx ~= last_mask_frame_idx
             log.mask_events(end+1) = struct('mask_id', trial.mask_ids(mask_frame_idx), 'actual_onset_s', vbl);
             last_mask_frame_idx = mask_frame_idx;
-            et_msg('MASK %d id=%d vbl=%.6f', numel(log.mask_events), trial.mask_ids(mask_frame_idx), vbl);
+            % (no per-mask EyeLink message: ~50 messages in a few seconds
+            % overflow the link queue -- the whole sequence is sent once
+            % after the stream, see send_mask_seq below)
         end
     end
 
+    if use_priority
+        Priority(0);   % back to normal priority as soon as the stream is over
+    end
+
     log.trial_end_vbl = vbl_prev;
+    log.n_frames = total_frames;
+    log.n_missed = sum(missed_all > 0);
+    log.n_late_frames = sum(diff(vbl_all) > 1.5 * ifi);
+    log.vbl_all = vbl_all;   % VBL of every stream frame (timing diagnostics)
+
+    % one message with every mask id shown (onsets are in log.mask_events)
+    send_mask_seq(log.mask_events, n_frames_per_mask);
+end
+
+
+function send_mask_seq(mask_events, frames_per_mask)
+% Send the mask sequence as ONE message: MASK_SEQ n=.. frames_per_mask=.. vbl0=.. ids=..
+% Mask k was on screen from vbl0 + (k-1)*frames_per_mask*ifi (exact onsets: events CSV).
+% The EyeLink host truncates messages longer than ~250 characters, so a very long
+% sequence is split into numbered parts (normally it fits in one).
+    if isempty(mask_events)
+        return;
+    end
+    ids = [mask_events.mask_id];
+    vbl0 = mask_events(1).actual_onset_s;
+    max_chars = 170;
+    parts = {};
+    cur = '';
+    for k = 1:numel(ids)
+        s = sprintf('%d', ids(k));
+        if isempty(cur)
+            cand = s;
+        else
+            cand = [cur ',' s];
+        end
+        if numel(cand) > max_chars
+            parts{end+1} = cur; %#ok<AGROW>
+            cur = s;
+        else
+            cur = cand;
+        end
+    end
+    parts{end+1} = cur;
+    for p = 1:numel(parts)
+        if numel(parts) == 1
+            et_msg('MASK_SEQ n=%d frames_per_mask=%d vbl0=%.6f ids=%s', numel(ids), frames_per_mask, vbl0, parts{p});
+        else
+            et_msg('MASK_SEQ part=%d/%d n=%d frames_per_mask=%d vbl0=%.6f ids=%s', ...
+                p, numel(parts), numel(ids), frames_per_mask, vbl0, parts{p});
+            WaitSecs(0.002);
+        end
+    end
 end

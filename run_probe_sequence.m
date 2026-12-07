@@ -27,15 +27,21 @@
 %       .emotionality, .emotionality_rt_s         ('positive'/'negative'/'neutral'; [] / NaN if on-task)
 %       .temporality, .temporality_rt_s           ([] / NaN if on-task)
 %       .current_concerns, .current_concerns_rt_s ([] / NaN if on-task)
+%       .events                                   struct array, one per question shown: name,
+%                                                  on_vbl, resp_abs_s, off_vbl, key, raw_key, order
+%       .probe_on_vbl, .probe_off_vbl              first question on / last question cleared
+%       .probe1_key, .probe1_key_raw, .probe1_order_shown   (order = 'a|b|c|d|e', top to bottom)
 
     probe_result = struct();
 
-    [probe_result.probe1_label, probe_result.probe1_rt_s] = ...
+    [probe_result.probe1_label, probe_result.probe1_rt_s, ev] = ...
         run_probe1(win, cfg, winRect, frameTex, frameDestRects, ppd, probe1_order);
+    ev_list = ev;   % one entry per question shown, in order (see probe_question_io)
 
     % --- Probe 2: only if the thought was stimulus-dependent ---
     if strcmp(probe_result.probe1_label, 'SDT')
-        [probe_result.probe2_label, probe_result.probe2_rt_s] = run_probe2(win, cfg, winRect, frameTex, frameDestRects, ppd);
+        [probe_result.probe2_label, probe_result.probe2_rt_s, ev] = run_probe2(win, cfg, winRect, frameTex, frameDestRects, ppd);
+        ev_list(end+1) = ev;
     else
         probe_result.probe2_label = [];
         probe_result.probe2_rt_s = NaN;
@@ -69,20 +75,33 @@
     for qi = 1:numel(queue)
         switch queue{qi}
             case 'meta'
-                [probe_result.metaawareness, probe_result.metaawareness_rt_s] = ...
+                [probe_result.metaawareness, probe_result.metaawareness_rt_s, ev] = ...
                     run_probe3_metaawareness(win, cfg, winRect, frameTex, frameDestRects, ppd);
+                ev_list(end+1) = ev;
             case 'vivid'
-                [probe_result.vividness, probe_result.vividness_rt_s] = ...
-                    run_scale_probe(win, cfg, winRect, frameTex, frameDestRects, ppd, 'How vivid was the thought?');
+                [probe_result.vividness, probe_result.vividness_rt_s, ev] = ...
+                    run_scale_probe(win, cfg, winRect, frameTex, frameDestRects, ppd, 'How vivid was the thought?', 'vivid');
+                ev_list(end+1) = ev;
             case 'emotion'
-                [probe_result.emotionality, probe_result.emotionality_rt_s] = ...
+                [probe_result.emotionality, probe_result.emotionality_rt_s, ev] = ...
                     run_probe_emotionality(win, cfg, winRect, frameTex, frameDestRects, ppd);
+                ev_list(end+1) = ev;
             case 'temporal'
-                [probe_result.temporality, probe_result.temporality_rt_s] = ...
+                [probe_result.temporality, probe_result.temporality_rt_s, ev] = ...
                     run_probe_temporality(win, cfg, winRect, frameTex, frameDestRects, ppd);
+                ev_list(end+1) = ev;
             case 'concerns'
-                [probe_result.current_concerns, probe_result.current_concerns_rt_s] = ...
+                [probe_result.current_concerns, probe_result.current_concerns_rt_s, ev] = ...
                     run_scale_probe(win, cfg, winRect, frameTex, frameDestRects, ppd, ...
-                    sprintf('Rate the extent to which your thought was relevant\nto your everyday goals, concerns and worries.'));
+                    sprintf('Rate the extent to which your thought was relevant\nto your everyday goals, concerns and worries.'), 'concerns');
+                ev_list(end+1) = ev;
         end
     end
+
+    % timestamps / raw key / option order for the logs
+    probe_result.events = ev_list;                       % one struct per question shown
+    probe_result.probe_on_vbl = ev_list(1).on_vbl;       % first question on screen
+    probe_result.probe_off_vbl = ev_list(end).off_vbl;   % last question cleared
+    probe_result.probe1_key = ev_list(1).key;
+    probe_result.probe1_key_raw = ev_list(1).raw_key;
+    probe_result.probe1_order_shown = ev_list(1).order;

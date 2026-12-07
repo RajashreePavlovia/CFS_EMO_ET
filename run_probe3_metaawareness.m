@@ -1,4 +1,4 @@
-function [answer, rt_s] = run_probe3_metaawareness(win, cfg, winRect, frameTex, frameDestRects, ppd)
+function [answer, rt_s, ev] = run_probe3_metaawareness(win, cfg, winRect, frameTex, frameDestRects, ppd)
 % RUN_PROBE3_METAAWARENESS  "Were you aware of having the thought before
 % the thought probe appeared?" Left arrow = yes, Right arrow = no
 % (as specified).
@@ -13,10 +13,7 @@ function [answer, rt_s] = run_probe3_metaawareness(win, cfg, winRect, frameTex, 
               'before the thought probe appeared?', '', ...
               sprintf('%s = Yes        %s = No', cfg.keys.yesno_keys.yes, cfg.keys.yesno_keys.no)};
 
-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
-    Screen('Flip', win);
-
-    [key, rt_s] = collect_keypress_response({cfg.keys.yesno_keys.yes, cfg.keys.yesno_keys.no}, win);
+    [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, lines, {cfg.keys.yesno_keys.yes, cfg.keys.yesno_keys.no}, 'meta');
     if strcmp(key, cfg.keys.yesno_keys.yes)
         answer = 'yes';
     else

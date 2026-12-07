@@ -1,0 +1,392 @@
+diff --git a/CHANGES.md b/CHANGES.md
+index 8c1ed7c..a6ca583 100644
+--- a/CHANGES.md
++++ b/CHANGES.md
+@@ -1,5 +1,14 @@
+ # CFS_emo - changes
+ 
++## Face report: perceptual awareness scale
++- Replaces LEFT / RIGHT / did-not-see with: forced LEFT / RIGHT, then a 1-4 visibility rating (Matthews et al., 2018).
++- Modified: ask_face_side.m, run_full_trial.m, run_experiment_session.m, run_practice_session.m, show_main_instructions.m, config_experiment.m
++- face_report_side is now the forced choice on every asked trial; face_reported = (PAS >= cfg.pas_seen_min).
++- QUEST success = correct side AND PAS >= cfg.pas_seen_min.
++- New last columns: trials CSV face_pas, face_pas_rt_s, face_location_correct; practice trials CSV face_pas, face_pas_rt_s.
++- Events CSV: new face_pas row. EyeLink messages: PAS_QUESTION_ON, PAS_RESPONSE.
++- NOT run in MATLAB or on hardware.
++
+ Copy ALL .m files in this zip into your project folder (overwrite the 13 modified ones, add the 7 new ones).
+ Nothing else in the project needs to change.
+ 
+diff --git a/ask_face_side.m b/ask_face_side.m
+index 49f7ef2..f796a0f 100644
+--- a/ask_face_side.m
++++ b/ask_face_side.m
+@@ -1,39 +1,66 @@
+-function [report, secs, rt_s] = ask_face_side(win, cfg, frameTex, winRect, frameDestRects, ppd)
+-% ASK_FACE_SIDE  Forced face-location report after the count response.
++function [report, secs, rt_s, pas, pas_rt_s, pas_secs] = ask_face_side(win, cfg, frameTex, winRect, frameDestRects, ppd)
++% ASK_FACE_SIDE  Face report after the count response: forced-choice side,
++% then a 4-level perceptual awareness scale (PAS).
+ %
+-%   [report, secs, rt_s] = ask_face_side(win, cfg, frameTex, winRect, frameDestRects, ppd)
++%   [report, secs, rt_s, pas, pas_rt_s, pas_secs] = ...
++%       ask_face_side(win, cfg, frameTex, winRect, frameDestRects, ppd)
+ %
+-% Shows "Where was the face?" in the dominant-eye frame and waits for:
+-%     face_report_keys.left  -> report = 'left'
+-%     face_report_keys.right -> report = 'right'
+-%     cfg.keys.quest_none_key -> report = 'none'   (did not see a face)
++% Screen 1: "Which side was the face?"  (must choose; guess if not seen)
++% Screen 2: "How easy was the face to see?"  cfg.keys.pas_keys (1-4)
+ %
+ % OUTPUTS
+-%   report - 'left' | 'right' | 'none'
+-%   secs   - GetSecs timestamp of the key press
+-%   rt_s   - reaction time from the onset (Flip) of the report screen
++%   report   - 'left' | 'right'
++%   secs     - GetSecs timestamp of the side key press
++%   rt_s     - reaction time from the onset (Flip) of the side screen
++%   pas      - rating 1..4
++%   pas_rt_s - reaction time from the onset (Flip) of the rating screen
++%   pas_secs - GetSecs timestamp of the rating key press
+ %
+ % winRect is not used (kept so the call matches draw_probe_screen); pass [].
+ % Escape aborts.
+ 
+     KbName('UnifyKeyNames');
++
++    side_lines = {'Which side was the face?', '', ...
++        sprintf('%s = LEFT', key_label(cfg.keys.face_report_keys.left)), ...
++        sprintf('%s = RIGHT', key_label(cfg.keys.face_report_keys.right)), '', ...
++        'If unsure, guess.'};
++    side_keys = {cfg.keys.face_report_keys.left, cfg.keys.face_report_keys.right};
++    [idx, secs, rt_s] = ask_one(win, cfg, frameTex, winRect, frameDestRects, ppd, ...
++        side_lines, side_keys, 'FACE_QUESTION_ON');
++    sides = {'left', 'right'};
++    report = sides{idx};
++    et_msg('FACE_RESPONSE %s key_time=%.6f', report, secs);
++
++    pas_lines = {'How easy was the face to see?', ''};
++    for i = 1:numel(cfg.keys.pas_keys)
++        if isempty(cfg.pas_labels{i})
++            pas_lines{end+1} = cfg.keys.pas_keys{i}; %#ok<AGROW>
++        else
++            pas_lines{end+1} = sprintf('%s = %s', cfg.keys.pas_keys{i}, cfg.pas_labels{i}); %#ok<AGROW>
++        end
++    end
++    [pas, pas_secs, pas_rt_s] = ask_one(win, cfg, frameTex, winRect, frameDestRects, ppd, ...
++        pas_lines, cfg.keys.pas_keys, 'PAS_QUESTION_ON');
++    et_msg('PAS_RESPONSE %d key_time=%.6f', pas, pas_secs);
++end
++
++
++function [idx, secs, rt_s] = ask_one(win, cfg, frameTex, winRect, frameDestRects, ppd, lines, valid_keys, onset_tag)
++% Show one question and wait (no time limit) for one of valid_keys.
++% idx is the position of the pressed key in valid_keys. Key names are matched
++% with startsWith, because number keys can be reported as '1!' etc.
+     escKey   = KbName('ESCAPE');
+-    leftKey  = KbName(cfg.keys.face_report_keys.left);
+-    rightKey = KbName(cfg.keys.face_report_keys.right);
+-    noneKey  = KbName(cfg.keys.quest_none_key);
+     pauseKey = KbName(cfg.keys.pause_key);
+     calibKey = KbName(cfg.keys.calib_key);
+ 
+-    lines = {'Where was the face?', '', ...
+-        sprintf('%s = LEFT', key_label(cfg.keys.face_report_keys.left)), ...
+-        sprintf('%s = RIGHT', key_label(cfg.keys.face_report_keys.right)), ...
+-        sprintf('%s = did NOT see a face', key_label(cfg.keys.quest_none_key))};
+     draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
+     onset = Screen('Flip', win);
+-    et_msg('FACE_QUESTION_ON vbl=%.6f', onset);
++    et_msg('%s vbl=%.6f', onset_tag, onset);   % eye tracking: sent at screen onset
+ 
+     while KbCheck; end   % wait until any held key is released
+-    while true
++    idx = [];
++    while isempty(idx)
+         [keyIsDown, secs, keyCode] = KbCheck;
+         if keyIsDown
+             if keyCode(escKey)
+@@ -46,21 +73,20 @@ function [report, secs, rt_s] = ask_face_side(win, cfg, frameTex, winRect, frame
+             if keyCode(calibKey)
+                 key_flag('calib', 'set');
+             end
+-            if keyCode(leftKey)
+-                report = 'left';
+-                break;
+-            elseif keyCode(rightKey)
+-                report = 'right';
+-                break;
+-            elseif keyCode(noneKey)
+-                report = 'none';
+-                break;
++            names = KbName(find(keyCode));
++            if ~iscell(names)
++                names = {names};
++            end
++            for j = 1:numel(valid_keys)
++                if any(startsWith(names, valid_keys{j}))
++                    idx = j;
++                    break;
++                end
+             end
+         end
+         WaitSecs(0.001);
+     end
+     rt_s = secs - onset;
+-    et_msg('FACE_RESPONSE %s key_time=%.6f', report, secs);
+     while KbCheck; end
+ end
+ 
+diff --git a/config_experiment.m b/config_experiment.m
+index a42800a..efa7489 100644
+--- a/config_experiment.m
++++ b/config_experiment.m
+@@ -199,13 +199,20 @@ cfg.quest_prior_sd = 1.5;               % log10 units
+ cfg.quest_p_threshold = 0.75;
+ cfg.quest_beta = 3.5;
+ cfg.quest_delta = 0.02;
+-cfg.quest_gamma = 0.05;                 % guess rate is near 0 because "did not see" is an option
++cfg.quest_gamma = 0.05;                 % low guess rate: a lucky guess rated PAS 1 does not count as success
+ cfg.quest_min_trials = 20;
+ cfg.quest_max_trials = 50;
+ cfg.quest_sd_stop = 0.15;               % stop early once the estimate is this stable
+ cfg.quest_min_contrast = 0.01;
+ cfg.unaware_contrast_fraction = 0.5;    % main-task contrast = this x participant threshold
+-cfg.keys.quest_none_key = 'DownArrow';  % "did not see a face"
++
++%% ---- Face report: forced-choice side + perceptual awareness scale (PAS) --
++% After Matthews et al. (2018), Phil Trans R Soc B 373:20170352, Exp. 3:
++% left/right discrimination plus a 4-level visibility rating. As in that
++% paper only the end points are labelled; add text to entries 2 and 3 if wanted.
++cfg.keys.pas_keys = {'1','2','3','4'};
++cfg.pas_labels = {'very hard to see (invisible)', '', '', 'very easy to see (fully visible)'};
++cfg.pas_seen_min = 2;   % rating >= this counts as "face seen" (face_reported, QUEST success, aware-leak exclusion)
+ 
+ %% ---- Probe 1 options (fixed set; per-participant order is counterbalanced) --
+ cfg.probe1_options = {'on-task','SDT','TRI','SIT','blank-mind'};
+diff --git a/run_experiment_session.m b/run_experiment_session.m
+index f8cb583..edd6301 100644
+--- a/run_experiment_session.m
++++ b/run_experiment_session.m
+@@ -329,6 +329,14 @@ try
+             face_report_correct = result.face_report.reported && strcmp(result.face_report.side, trial.face_side);
+             exclude_aware_leak = strcmpi(block.awareness, 'unaware') && ~result.is_catch && face_report_correct;
+ 
++            % perceptual awareness rating; side accuracy regardless of the rating
++            face_pas = NaN;  face_pas_rt_s = NaN;  face_location_correct = NaN;
++            if isfield(result.face_report, 'pas')
++                face_pas = result.face_report.pas;
++                face_pas_rt_s = result.face_report.pas_rt_s;
++                face_location_correct = strcmp(result.face_report.side, trial.face_side);
++            end
++
+             append_csv_row(trial_log_path, [{ ...
+                 participant_id, b, block.attention, block.awareness, block.emotion, t, ...
+                 dominant_eye, trial_eff_sep, trial_left_dy, trial_right_dy, ...
+@@ -342,7 +350,8 @@ try
+                 arrow_seq_to_csv_cells(trial.arrow_seq, MAX_RSVP_ITEMS), ...
+                 {trial_recalib_ct}, ...
+                 {result.et_gate.status, result.et_gate.wait_s, result.et_gate.offset_x_deg, ...
+-                 result.et_gate.offset_y_deg, result.et_gate.n_menu}]);
++                 result.et_gate.offset_y_deg, result.et_gate.n_menu}, ...
++                {face_pas, face_pas_rt_s, face_location_correct}]);
+ 
+             fprintf('  Trial %d/%d: targets=%d/%d, response=%s, correct=%d%s\n', ...
+                 t, n_trials, result.n_targets_actual, result.n_targets_requested, ...
+@@ -498,9 +507,13 @@ function log_trial_events(events_log_path, participant_id, block_num, trial_num,
+     end
+     rows{end+1} = {participant_id, block_num, trial_num, 'response', 1, '', response_value, result.response_abs_time_s};
+ 
+-    if result.face_report.reported
++    has_pas = isfield(result.face_report, 'pas');
++    if result.face_report.reported || has_pas
+         rows{end+1} = {participant_id, block_num, trial_num, 'face_report', 1, '', result.face_report.side, result.face_report.report_abs_time_s};
+     end
++    if has_pas
++        rows{end+1} = {participant_id, block_num, trial_num, 'face_pas', 1, '', result.face_report.pas, result.face_report.pas_abs_time_s};
++    end
+ 
+     rows{end+1} = {participant_id, block_num, trial_num, 'iti_onset', 1, '', '', result.iti_onset_vbl};
+ 
+@@ -548,6 +561,8 @@ function write_main_log_headers(trial_log_path, probe_log_path, events_log_path,
+     trial_header{end+1} = 'recalib_count';
+     % eye-tracking central-fixation check (status 'off' when not tracking)
+     trial_header = [trial_header, {'et_gate_status','et_gate_wait_s','et_gate_offset_x_deg','et_gate_offset_y_deg','et_gate_menu_count'}];
++    % perceptual awareness scale (new columns, last)
++    trial_header = [trial_header, {'face_pas','face_pas_rt_s','face_location_correct'}];
+     append_csv_row(trial_log_path, trial_header);
+ 
+     probe_header = {'participant_id','block_num','trial_num', ...
+diff --git a/run_full_trial.m b/run_full_trial.m
+index 07a9fae..fc0a5c7 100644
+--- a/run_full_trial.m
++++ b/run_full_trial.m
+@@ -29,8 +29,8 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
+ %       .iti_onset_vbl         (VBL time the post-response blank ITI began)
+ %       .is_catch              (logical; true if a black square replaced the face this trial)
+ %       .face_report           (struct from run_trial_stimulus_stream: .reported,
+-%                                 .side, .report_abs_time_s -- only meaningful
+-%                                 for unaware trials, see that function's docs)
++%                                 .side, .report_abs_time_s; after a forced face
++%                                 report also .pas, .pas_rt_s, .pas_abs_time_s)
+ %       .pause_requested       (logical; true if the pause key was pressed
+ %                                 anywhere during this trial's RSVP stream
+ %                                 or response window)
+@@ -111,12 +111,11 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
+     % --- forced face-location report ---
+     face_rt_prompt = NaN;
+     if ask_now
+-        [fr, fr_secs, face_rt_prompt] = ask_face_side(win, cfg, frameTex, [], frameDestRects, ppd);
+-        if strcmp(fr, 'none')
+-            stream_log.face_report = struct('reported', false, 'side', [], 'report_abs_time_s', fr_secs);
+-        else
+-            stream_log.face_report = struct('reported', true, 'side', fr, 'report_abs_time_s', fr_secs);
+-        end
++        [fr, fr_secs, face_rt_prompt, pas, pas_rt, pas_secs] = ...
++            ask_face_side(win, cfg, frameTex, [], frameDestRects, ppd);
++        % side is the forced choice (always filled); "reported" (face seen) comes from the PAS
++        stream_log.face_report = struct('reported', pas >= cfg.pas_seen_min, 'side', fr, ...
++            'report_abs_time_s', fr_secs, 'pas', pas, 'pas_rt_s', pas_rt, 'pas_abs_time_s', pas_secs);
+     end
+ 
+         % --- inter-trial interval (blank frames, no face/mask) ---
+diff --git a/run_practice_session.m b/run_practice_session.m
+index 29422ca..7378baf 100644
+--- a/run_practice_session.m
++++ b/run_practice_session.m
+@@ -81,6 +81,7 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
+         practice_header{end+1} = sprintf('arrow%d_color', i); %#ok<AGROW>
+         practice_header{end+1} = sprintf('arrow%d_orientation', i); %#ok<AGROW>
+     end
++    practice_header = [practice_header, {'face_pas','face_pas_rt_s'}];
+     append_csv_row(log_path, practice_header);
+ 
+     % practice thought-probe log (one row per practice probe)
+@@ -372,12 +373,16 @@ function ctx = show_face_question_intro(win, cfg, frameTex, winRect, ctx, ppd)
+ % question is asked after every count response in all of practice and main).
+     intro = {'FACE QUESTION', '', ...
+         'A face may appear beside the arrows. Sometimes flickering patterns hide it.', '', ...
+-        'After you report the number of targets, you will be asked: "Where was the face?"', '', ...
+-        sprintf('%s = LEFT', key_label_local(cfg.keys.face_report_keys.left)), ...
+-        sprintf('%s = RIGHT', key_label_local(cfg.keys.face_report_keys.right)), ...
+-        sprintf('%s = did NOT see a face', key_label_local(cfg.keys.quest_none_key)), '', ...
+-        'If you did not see a face, do not guess.', '', 'Press any key to continue.'};
++        'After you report the number of targets, you will be asked two questions about the face.', '', ...
++        sprintf('1) Which side? %s = LEFT, %s = RIGHT. If unsure, guess.', ...
++            key_label_local(cfg.keys.face_report_keys.left), ...
++            key_label_local(cfg.keys.face_report_keys.right)), '', 'Press any key to continue.'};
+     ctx = pwait(win, cfg, ppd, winRect, frameTex, ctx, intro);
++    scale = {'2) How easy was the face to see?', '', ...
++        sprintf('%s = %s', cfg.keys.pas_keys{1}, cfg.pas_labels{1}), ...
++        sprintf('%s = %s', cfg.keys.pas_keys{end}, cfg.pas_labels{end}), '', ...
++        'Use all numbers from 1 to 4 as appropriate.', '', 'Press any key to continue.'};
++    ctx = pwait(win, cfg, ppd, winRect, frameTex, ctx, scale);
+ end
+ 
+ 
+@@ -478,21 +483,18 @@ end
+ 
+ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides, ...
+     faceTextures, maskTextures, frameTex, winRect, identities, log_path, participant_id, attempt, b, MAX_RSVP_ITEMS, ctx)
+-% QUEST on log10(face contrast). Success = correct side reported.
++% QUEST on log10(face contrast). Success = correct side AND PAS >= cfg.pas_seen_min.
+ % Takes and returns the calibration context so a C-key recalibration between
+ % trials carries on into the following trials.
+ 
+     leftLbl  = key_label_local(cfg.keys.face_report_keys.left);
+     rightLbl = key_label_local(cfg.keys.face_report_keys.right);
+-    noneLbl  = key_label_local(cfg.keys.quest_none_key);
+-
+-    intro = {'FACE QUESTION', '', 'Count the arrows, then answer the face question.', '', ...
+-        'The face may be very faint or hidden by the flickering patterns.', ...
+-        'After each trial you will be asked where the face was:', ...
+-        sprintf('%s = face on the LEFT', leftLbl), ...
+-        sprintf('%s = face on the RIGHT', rightLbl), ...
+-        sprintf('%s = I did NOT see a face', noneLbl), ...
+-        '', 'Answer honestly. If you did not see a face, do not guess.', '', 'Press any key to begin.'};
++
++    intro = {'FACE QUESTION', '', 'Count the arrows, then answer the face questions.', '', ...
++        'The face may be very faint or hidden by the flickering patterns.', '', ...
++        sprintf('Side: %s = LEFT, %s = RIGHT. If unsure, guess.', leftLbl, rightLbl), '', ...
++        'Then rate from 1 (very hard to see) to 4 (very easy to see).', ...
++        '', 'Press any key to begin.'};
+     ctx = pwait(win, cfg, ppd, winRect, frameTex, ctx, intro);
+ 
+     q = QuestCreate(log10(cfg.quest_start_contrast), cfg.quest_prior_sd, cfg.quest_p_threshold, ...
+@@ -543,16 +545,19 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
+ 
+         % forced face-location report (standalone ask_face_side.m; it also
+         % latches a C press, like every other screen)
+-        report  = ask_face_side(win, cfg, frameTex, winRect, ctx.frameDestRects, ppd);
+-        success = strcmp(report, face_side);
++        [report, ~, ~, pas, pas_rt] = ask_face_side(win, cfg, frameTex, winRect, ctx.frameDestRects, ppd);
++        % success = correct side AND face rated as seen (a lucky guess rated 1 is not a detection)
++        success = strcmp(report, face_side) && pas >= cfg.pas_seen_min;
++        res.face_report.pas = pas;
++        res.face_report.pas_rt_s = pas_rt;
+         q = QuestUpdate(q, t_log, double(success));
+ 
+         contrasts(end+1) = alpha;            %#ok<AGROW>
+         successes(end+1) = double(success);  %#ok<AGROW>
+         log_practice_trial(log_path, participant_id, attempt, b, attn, 'unaware', 'quest', n, ...
+             trial, res, alpha, report, double(success), MAX_RSVP_ITEMS);
+-        fprintf('  QUEST %d: contrast=%.3f, face=%s, report=%s, success=%d\n', ...
+-            n, alpha, face_side, report, success);
++        fprintf('  QUEST %d: contrast=%.3f, face=%s, report=%s, PAS=%d, success=%d\n', ...
++            n, alpha, face_side, report, pas, success);
+ 
+         done = n >= cfg.quest_max_trials || (n >= cfg.quest_min_trials && QuestSd(q) <= cfg.quest_sd_stop);
+ 
+@@ -631,11 +636,16 @@ end
+ 
+ 
+ function log_practice_trial(log_path, participant_id, attempt, b, attn, awr, phase, t, trial, res, alpha, quest_report, quest_success, max_items)
++    pas = NaN;  pas_rt = NaN;
++    if isfield(res.face_report, 'pas')
++        pas = res.face_report.pas;
++        pas_rt = res.face_report.pas_rt_s;
++    end
+     append_csv_row(log_path, [{participant_id, attempt, b, attn, awr, phase, t, ...
+         res.n_targets_actual, res.response, res.rt_s, res.timed_out, res.correct, ...
+         trial.face_identity_id, trial.face_gender, trial.face_emotion, trial.face_side, alpha, ...
+         res.face_report.reported, res.face_report.side, quest_report, quest_success}, ...
+-        arrow_seq_to_csv_cells(trial.arrow_seq, max_items)]);
++        arrow_seq_to_csv_cells(trial.arrow_seq, max_items), {pas, pas_rt}]);
+ end
+ 
+ 
+diff --git a/show_main_instructions.m b/show_main_instructions.m
+index 8dd2b00..6cc9fc7 100644
+--- a/show_main_instructions.m
++++ b/show_main_instructions.m
+@@ -20,7 +20,6 @@ function ctx = show_main_instructions(win, cfg, frameTex, winRect, ctx, ppd)
+ 
+     leftLbl  = key_label(cfg.keys.face_report_keys.left);
+     rightLbl = key_label(cfg.keys.face_report_keys.right);
+-    noneLbl  = key_label(cfg.keys.quest_none_key);
+     pauseLbl = key_label(cfg.keys.pause_key);
+     calibLbl = key_label(cfg.keys.calib_key);
+ 
+@@ -33,11 +32,17 @@ function ctx = show_main_instructions(win, cfg, frameTex, winRect, ctx, ppd)
+ 
+     pages{end+1} = { ...
+         'FACE QUESTION', '', ...
+-        'After you report the number of targets, you will always be asked: "Where was the face?"', '', ...
++        'After you report the number of targets, you will always be asked which side the face was on.', '', ...
+         sprintf('%s = LEFT', leftLbl), ...
+-        sprintf('%s = RIGHT', rightLbl), ...
+-        sprintf('%s = did NOT see a face', noneLbl), '', ...
+-        'If you did not see a face, do not guess.'};
++        sprintf('%s = RIGHT', rightLbl), '', ...
++        'If unsure, guess.'};
++
++    pages{end+1} = { ...
++        'VISIBILITY RATING', '', ...
++        'Then rate how easy the face was to see.', '', ...
++        sprintf('%s = %s', cfg.keys.pas_keys{1}, cfg.pas_labels{1}), ...
++        sprintf('%s = %s', cfg.keys.pas_keys{end}, cfg.pas_labels{end}), '', ...
++        'Use all numbers from 1 to 4 as appropriate.'};
+ 
+     pages{end+1} = { ...
+         'THOUGHT QUESTIONS', '', ...

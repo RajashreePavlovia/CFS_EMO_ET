@@ -1,0 +1,939 @@
+--- orig/CHANGES.md	2026-12-06 12:03:00.019679145 +0000
++++ CFS_EMO_ET-main/CHANGES.md	2026-12-06 12:05:16.829247252 +0000
+@@ -1,5 +1,17 @@
+ # CFS_emo - changes
+ 
++## Timing, logging and eye-tracking fixes (7 items)
++- EyeLink queue: no per-mask message; one MASK_SEQ message after the stream. TRIALID / TRIAL_VAR / IAREA messages paced 2 ms apart (et_trial_begin.m).
++- Timing: Screen('Flip') now captures Missed; n_missed and n_late_frames per trial in the trials CSV (last columns). Priority raised for the stream only.
++  open_experiment_window(cfg, true) stops unless the display is 240 +/- 2 Hz (used for 'main' and 'full'); ifi is in SESSION_INFO and the saved config file.
++  New test_timing_20_trials.m: run it on the 240 Hz monitor before the first participant.
++- trial_start_vbl / face_onset are now the true first stream frame (= EDF STIM_ONSET).
++- config_eyetracking.m: refusion_drift_deg 0.15, refusion_recal_deg 0.5.
++- 'full' sessions take the dominant eye typed in (hole-in-card test) and skip the RT-based test; method is logged as card_manual.
++- Probe CSV: block condition, option orders shown, raw keys, pre-probe window, paused flag, ON/RESPONSE/OFF timestamps per question; same data as EDF messages (PROBE_ON / PROBE_RESPONSE / PROBE_OFF / PROBE1_RESULT).
++  New probe_question_io.m; collect_keypress_response.m and the probe functions return extra outputs.
++- NOT run in MATLAB or on hardware.
++
+ ## Response screen: rating order and letter L
+ - A / H = rating 4 (easy to see), S / J = 3, D / K = 2, F / L = 1 (hard to see).
+ - The letter L is drawn from solid bars. Not run in MATLAB.
+--- orig/EYETRACKING_README.md	2026-12-06 12:03:00.019690138 +0000
++++ CFS_EMO_ET-main/EYETRACKING_README.md	2026-12-06 12:05:16.832070780 +0000
+@@ -25,7 +25,7 @@
+ 
+ ## 2. Try it WITHOUT a tracker (laptop)
+ `run_experiment_session` -> full, practice or main -> at "Eye tracking" type `dummy`.
+-(In a `full` session the order is: same/different task -> eye dominance test -> QUEST -> RSVP practice -> main.
++(In a `full` session the order is: same/different task -> QUEST -> RSVP practice -> main.
+ The EyeLink calibration happens at the start of the first QUEST block, and again at main block 1.)
+ Gaze is the mouse: put the pointer on the fixation cross in the LEFT frame to pass the check. If you do not,
+ after 10 s the experimenter menu appears (Space = start anyway). Every message that would go to the EDF is
+@@ -71,7 +71,11 @@
+ * The face's inner edge is only ~0.2 deg from the centre (ecc 1.6 deg, width 2.8 deg), i.e. it touches
+   the arrow area. IA priority is RSVP > FACE > FACE_OPPOSITE > FRAME, and the RSVP IA is +/-0.5 deg.
+   Tracker accuracy (~0.5 deg) cannot separate arrow and face inside that overlap.
+-* The existing `face_onset` event in the events CSV uses the end-of-fixation flip (`trial_start_vbl`), which is
+-  one frame BEFORE the stream's first frame. The EyeLink `STIM_ONSET` message uses the true first frame.
++* `trial_start_vbl` (trials CSV) and the `face_onset` event (events CSV) are now the VBL of the stream's true
++  first frame, the same frame as the EyeLink `STIM_ONSET` message. The extra end-of-fixation flip one frame
++  earlier is kept only as `fixation_end_vbl` in the trial result.
++* Mask onsets are no longer sent one by one (that flooded the link queue). One `MASK_SEQ n= frames_per_mask=
++  vbl0= ids=` message is sent after each stream; exact onsets are in the events CSV.
++* Fusion shift thresholds are now 0.15 deg (drift correction) and 0.5 deg (full calibration): see config_eyetracking.m.
+ * UNTESTED on real hardware: this was written without a tracker or MATLAB available. The first live run
+   should be done with the experimenter at the host PC.
+--- orig/collect_keypress_response.m	2026-12-06 12:03:00.018972401 +0000
++++ CFS_EMO_ET-main/collect_keypress_response.m	2026-12-06 12:03:18.269825335 +0000
+@@ -1,8 +1,8 @@
+-function [key_pressed, rt_s] = collect_keypress_response(valid_key_names, win)
++function [key_pressed, rt_s, resp_abs_s, raw_key] = collect_keypress_response(valid_key_names, win)
+ % COLLECT_KEYPRESS_RESPONSE  Wait (indefinitely, no timeout) for one of a
+ % specified set of keys to be pressed. Used by all the probe screens.
+ %
+-%   [key_pressed, rt_s] = collect_keypress_response(valid_key_names, win)
++%   [key_pressed, rt_s, resp_abs_s, raw_key] = collect_keypress_response(valid_key_names, win)
+ %
+ % INPUT
+ %   valid_key_names - cell array of key labels, e.g. {'1','2','3','4','5'}
+@@ -22,6 +22,8 @@
+ % OUTPUT
+ %   key_pressed - the matched label from valid_key_names (e.g. '1', not '1!')
+ %   rt_s        - response time in seconds from when this function was called
++%   resp_abs_s  - GetSecs-clock time of the keypress itself (same clock as the VBL times)
++%   raw_key     - the name KbName reported for the physical key (e.g. '1!'), for logging
+ %
+ % NOTE: untimed by design -- probes should not feel rushed.
+ % SAFETY EXIT: pressing Escape throws 'collect_keypress_response:userAbort'.
+@@ -65,6 +67,8 @@
+                     if startsWith(names{i}, valid_key_names{j})
+                         key_pressed = valid_key_names{j};
+                         rt_s = secs - startTime;
++                        resp_abs_s = secs;
++                        raw_key = names{i};
+                         while KbCheck; end
+                         return;
+                     end
+--- orig/config_experiment.m	2026-12-06 12:03:00.019002485 +0000
++++ CFS_EMO_ET-main/config_experiment.m	2026-12-06 12:03:18.268598884 +0000
+@@ -25,6 +25,11 @@
+ cfg.probes_per_block = 2;
+ cfg.probe_first_min  = 12;
+ cfg.probe_min_gap    = 12;
++cfg.probe_window_trials = 12;  % length of the pre-probe window (trials up to and including the probe trial); logged in the probe CSV
++
++% --- required display refresh rate for the main session (checked in open_experiment_window) ---
++cfg.required_refresh_hz     = 240;
++cfg.required_refresh_tol_hz = 2;
+ cfg.n_catch_trials_per_block = 3;   % trials where a black square replaces the face (instead of, not in addition to, 3 of the 36 trials)
+ 
+ % target-count ranges per load (from RSVP perceptual-load task spec)
+--- orig/config_eyetracking.m	2026-12-06 12:03:00.019014542 +0000
++++ CFS_EMO_ET-main/config_eyetracking.m	2026-12-06 12:03:18.268909305 +0000
+@@ -25,8 +25,8 @@
+ E.cal_inner_rgb  = [0 0 0];
+ % after EVERY fusion calibration: if the frames moved (in either eye) since the last EyeLink calibration/drift
+ % correction, the eye calibration no longer matches what the participant fixates.
+-E.refusion_drift_deg = 0.5;    % moved >= this: EyeLink drift correction (target at the centre of both frames)
+-E.refusion_recal_deg = 1.5;    % moved >= this: full EyeLink calibration + validation
++E.refusion_drift_deg = 0.15;   % moved >= this: EyeLink drift correction (target at the centre of both frames)
++E.refusion_recal_deg = 0.5;    % moved >= this: full EyeLink calibration + validation
+ % per-trial central-fixation check ("gate"): the trial starts only when gaze
+ % has stayed inside the window for gate_hold_s
+ % true = ALSO run EyeLink's own drift correction before every trial (the target appears in both frames and the
+--- orig/et_trial_begin.m	2026-12-06 12:03:00.019234693 +0000
++++ CFS_EMO_ET-main/et_trial_begin.m	2026-12-06 12:03:18.269221530 +0000
+@@ -34,17 +34,19 @@
+     vc = geom.vc;
+ 
+     label = sprintf('%s_b%02d_t%02d', C.session, C.block, C.trial);
+-    et_msg('TRIALID %s', label);
+-    et_msg('!V TRIAL_VAR session %s', C.session);
+-    et_msg('!V TRIAL_VAR block %d', C.block);
+-    et_msg('!V TRIAL_VAR trial %d', C.trial);
+-    et_msg('!V TRIAL_VAR attention %s', C.attention);
+-    et_msg('!V TRIAL_VAR awareness %s', awareness);
+-    et_msg('!V TRIAL_VAR emotion %s', C.emotion);
+-    et_msg('!V TRIAL_VAR face_side %s', trial.face_side);
+-    et_msg('!V TRIAL_VAR face_id %s%s', trial.face_gender, trial.face_identity_id);
+-    et_msg('!V TRIAL_VAR n_targets %d', trial.n_targets);
+-    et_msg('!V TRIAL_VAR is_catch %d', double(isfield(trial, 'is_catch') && trial.is_catch));
++    % paced: a 2 ms pause after every message (TRIALID, TRIAL_VARs and, in
++    % write_interest_areas, the IAREAs), so the burst never fills the link queue
++    paced_msg('TRIALID %s', label);
++    paced_msg('!V TRIAL_VAR session %s', C.session);
++    paced_msg('!V TRIAL_VAR block %d', C.block);
++    paced_msg('!V TRIAL_VAR trial %d', C.trial);
++    paced_msg('!V TRIAL_VAR attention %s', C.attention);
++    paced_msg('!V TRIAL_VAR awareness %s', awareness);
++    paced_msg('!V TRIAL_VAR emotion %s', C.emotion);
++    paced_msg('!V TRIAL_VAR face_side %s', trial.face_side);
++    paced_msg('!V TRIAL_VAR face_id %s%s', trial.face_gender, trial.face_identity_id);
++    paced_msg('!V TRIAL_VAR n_targets %d', trial.n_targets);
++    paced_msg('!V TRIAL_VAR is_catch %d', double(isfield(trial, 'is_catch') && trial.is_catch));
+ 
+     write_interest_areas(cfg, geom, trial.face_side);
+ 
+@@ -223,6 +225,12 @@
+ end
+ 
+ 
++function paced_msg(fmt, varargin)
++    et_msg(fmt, varargin{:});
++    WaitSecs(0.002);
++end
++
++
+ function ia_msg(id, x1, y1, x2, y2, name)
+-    et_msg('!V IAREA RECTANGLE %d %d %d %d %d %s', id, round(x1), round(y1), round(x2), round(y2), name);
++    paced_msg('!V IAREA RECTANGLE %d %d %d %d %d %s', id, round(x1), round(y1), round(x2), round(y2), name);
+ end
+--- orig/open_experiment_window.m	2026-12-06 12:03:00.019355788 +0000
++++ CFS_EMO_ET-main/open_experiment_window.m	2026-12-06 12:03:18.268351134 +0000
+@@ -1,9 +1,15 @@
+-function [win, winRect, ppd, ifi] = open_experiment_window(cfg)
++function [win, winRect, ppd, ifi] = open_experiment_window(cfg, enforce_refresh)
+ % OPEN_EXPERIMENT_WINDOW  Open the PTB window (fullscreen or windowed,
+ % per cfg.debug_windowed_mode) and compute ppd correctly regardless of
+ % which mode is used.
+ %
+ %   [win, winRect, ppd, ifi] = open_experiment_window(cfg)
++%   [win, winRect, ppd, ifi] = open_experiment_window(cfg, enforce_refresh)
++%
++% enforce_refresh (optional, default false): true for the main session. The window is
++% closed and an error is thrown unless the measured refresh rate is within
++% cfg.required_refresh_tol_hz of cfg.required_refresh_hz (240 +/- 2 Hz), because all
++% RSVP / mask durations are scheduled in frame counts that assume that rate.
+ %
+ % IMPORTANT: pixels-per-degree depends on the monitor's physical pixel
+ % density, which does NOT change just because you open a smaller window
+@@ -17,6 +23,10 @@
+ %   ppd          - pixels-per-degree, correct regardless of window size
+ %   ifi          - measured inter-frame interval, Screen('GetFlipInterval', win)
+ 
++    if nargin < 2 || isempty(enforce_refresh)
++        enforce_refresh = false;
++    end
++
+     screens = Screen('Screens');
+     screenNumber = max(screens);
+ 
+@@ -31,6 +41,19 @@
+     end
+ 
+     ifi = Screen('GetFlipInterval', win);
++    if enforce_refresh
++        req_hz = 240;  tol_hz = 2;
++        if isfield(cfg, 'required_refresh_hz'),      req_hz = cfg.required_refresh_hz;      end
++        if isfield(cfg, 'required_refresh_tol_hz'),  tol_hz = cfg.required_refresh_tol_hz;  end
++        if abs(1/ifi - req_hz) > tol_hz
++            measured_hz = 1/ifi;
++            Screen('CloseAll');
++            error('open_experiment_window:badRefreshRate', ...
++                ['Display runs at %.2f Hz (ifi = %.5f s), but this session needs %g +/- %g Hz. ' ...
++                 'Set the monitor to %g Hz (display settings AND graphics driver) and restart.'], ...
++                measured_hz, ifi, req_hz, tol_hz, req_hz);
++        end
++    end
+     ppd = compute_ppd(native_width_px, cfg.screen_width_cm, cfg.viewing_distance_cm);
+ 
+     fprintf('Window opened (%s). Native screen width: %dpx. ppd=%.2f. ifi=%.5fs (%.2fHz)\n', ...
+--- /dev/null	2026-12-04 22:33:05.036302363 +0000
++++ CFS_EMO_ET-main/probe_question_io.m	2026-12-06 12:03:44.840879200 +0000
+@@ -0,0 +1,40 @@
++function [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, lines, valid_keys, name)
++% PROBE_QUESTION_IO  Show one probe question, wait for its answer, clear the
++% screen -- and time-stamp all three moments (also sent to the EDF).
++%
++%   [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, ...
++%                                       lines, valid_keys, name)
++%
++%   lines      - text lines for draw_probe_screen
++%   valid_keys - accepted key names (see collect_keypress_response)
++%   name       - short question name used in the logs ('probe1','probe2','meta',
++%                'vivid','emotion','temporal','concerns')
++%
++% OUTPUT
++%   key, rt_s  - as collect_keypress_response
++%   ev         - struct: .name, .on_vbl (VBL of the flip that put the question on
++%                screen), .resp_abs_s (time of the keypress), .off_vbl (VBL of the
++%                flip that cleared it: fusion frames only), .key (matched key),
++%                .raw_key (name KbName reported), .order (option order shown, ''
++%                unless the caller fills it in)
++%
++% EDF messages: PROBE_ON / PROBE_RESPONSE / PROBE_OFF, each with q=<name>.
++% The clearing flip shows the fusion frames only and lasts until the next
++% screen is drawn, so it is normally a single refresh.
++
++    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
++    on_vbl = Screen('Flip', win);
++    et_msg('PROBE_ON q=%s vbl=%.6f', name, on_vbl);
++
++    [key, rt_s, resp_abs_s, raw_key] = collect_keypress_response(valid_keys, win);
++    et_msg('PROBE_RESPONSE q=%s key=%s raw=%s t=%.6f rt=%.3f', name, key, raw_key, resp_abs_s, rt_s);
++
++    Screen('FillRect', win, cfg.background_rgb);
++    Screen('DrawTexture', win, frameTex, [], frameDestRects.left, 0, 0);
++    Screen('DrawTexture', win, frameTex, [], frameDestRects.right, 0, 0);
++    off_vbl = Screen('Flip', win);
++    et_msg('PROBE_OFF q=%s vbl=%.6f', name, off_vbl);
++
++    ev = struct('name', name, 'on_vbl', on_vbl, 'resp_abs_s', resp_abs_s, ...
++        'off_vbl', off_vbl, 'key', key, 'raw_key', raw_key, 'order', '');
++end
+--- orig/run_experiment_session.m	2026-12-06 12:03:00.019412288 +0000
++++ CFS_EMO_ET-main/run_experiment_session.m	2026-12-06 12:04:55.332980992 +0000
+@@ -7,15 +7,17 @@
+ % SESSION TYPES (typed at the first prompts):
+ %   full      the whole sequence in one go, in this order:
+ %               1. same/different colour task  (accuracy per colour type is shown at the end)
+-%               2. eye dominance test          (the dominant eye is shown at the end)
++%               2. (eye dominance: NOT run in 'full' any more -- the dominant eye is typed in at the
++%                  start, from the hole-in-card test, and logged as method 'card_manual')
+ %               3. QUEST                       (face-detection threshold; first contact with the RSVP task)
+ %               4. RSVP practice               (learning blocks + thought-probe examples)
+ %               5. main experiment
+-%             In 'full' the dominant eye is taken from step 2 (it is not typed in).
+-%   samediff  only step 1            eyedom    only step 2
++%   samediff  only step 1            eyedom    only the RT-based eye dominance test (step 2)
+ %   practice  steps 3 + 4 only       main      step 5 only (needs the practice file)
+-%   For 'practice' and 'main' the dominant eye is read from the saved eye
+-%   dominance result if there is one (press Enter to accept), otherwise typed in.
++%   For 'full', 'practice' and 'main' the dominant eye is TYPED IN at the start (left/right).
++%   If an RT-based eye dominance result was saved earlier (eyedom session), pressing Enter
++%   accepts it (method 'eyedom_test_saved'); a typed entry is logged as 'card_manual'.
++%   'main' and 'full' require a display running at 240 +/- 2 Hz (see open_experiment_window).
+ %
+ % HOW TO RUN:
+ %   1. Make sure ALL project .m files are in the same folder.
+@@ -85,20 +87,24 @@
+         mkdir(data_dir);
+     end
+ 
+-    % Dominant eye. 'full' measures it itself (eye dominance test) and
+-    % 'eyedom' / 'samediff' do not need it. 'practice' / 'main' take it from the
+-    % saved eye dominance result if there is one (Enter accepts it).
++    % Dominant eye: typed in for 'full' / 'practice' / 'main' (hole-in-card test; Enter accepts a
++    % saved RT-based result). 'eyedom' / 'samediff' do not need it.
+     dominant_eye = '';
+-    if ismember(session_type, {'practice','main'})
++    dominant_eye_method = '';   % 'card_manual' (typed, hole-in-card test) | 'eyedom_test_saved' (Enter = saved RT test)
++    if ismember(session_type, {'full','practice','main'})
+         saved_eye = read_saved_dominant_eye(data_dir, participant_id);
+         if isempty(saved_eye)
+-            eye_prompt = 'Dominant eye (left/right): ';
++            eye_prompt = 'Dominant eye from the hole-in-card test (left/right): ';
+         else
+-            eye_prompt = sprintf('Dominant eye (left/right, Enter = %s from the eye dominance test): ', saved_eye);
++            eye_prompt = sprintf('Dominant eye (left/right, Enter = %s from the saved eye dominance test): ', saved_eye);
+         end
+-        dominant_eye_input = lower(strtrim(input(eye_prompt, 's')));
+-        if isempty(dominant_eye_input)
++        typed_eye = lower(strtrim(input(eye_prompt, 's')));
++        if isempty(typed_eye)
+             dominant_eye_input = saved_eye;   % '' if nothing was saved -> rejected just below
++            dominant_eye_method = 'eyedom_test_saved';
++        else
++            dominant_eye_input = typed_eye;
++            dominant_eye_method = 'card_manual';
+         end
+         if ~ismember(dominant_eye_input, {'left','right'})
+             error('run_experiment_session:badInput', 'Must type left or right.');
+@@ -136,7 +142,9 @@
+     if ~isempty(et_mode_input)
+         cfg.eyetracking.mode = et_mode_input;
+     end
+-    [win, winRect, ppd, ifi] = open_experiment_window(cfg);
++    % main-task timing assumes 240 Hz: 'main' / 'full' stop here if the display is not at 240 +/- 2 Hz
++    [win, winRect, ppd, ifi] = open_experiment_window(cfg, ismember(session_type, {'main','full'}));
++    fprintf('Display: ifi = %.6f s (%.2f Hz). Dominant-eye method: %s\n', ifi, 1/ifi, dominant_eye_method);
+     if ismember(session_type, {'full','practice','main'})
+         et_init(win, winRect, cfg, ppd, participant_id, session_type, data_dir);
+     end
+@@ -174,19 +182,12 @@
+         return;
+     end
+ 
+-    %% ---- 'full' session, stages 1-2: same/different task, then eye dominance ----
++    %% ---- 'full' session, stage 1: same/different task ----
++    % (the RT-based eye dominance test is skipped: the dominant eye was typed in above)
+     if strcmp(session_type, 'full')
+-        % stage 1: colour discrimination screen (accuracy per colour type is shown at its end)
++        % colour discrimination screen (accuracy per colour type is shown at its end)
+         run_arrow_samediff_task(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, ...
+             participant_id, data_dir, timestamp);
+-        % stage 2: eye dominance (the dominant eye is shown at its end)
+-        dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, ...
+-            maskTextures, participant_id, data_dir, timestamp);
+-        if isempty(dominant_eye)
+-            error('run_experiment_session:noDominantEye', ...
+-                ['The eye dominance test could not determine the dominant eye. ' ...
+-                 'Run the eye dominance test again (session type eyedom), then start the practice session.']);
+-        end
+     end
+ 
+     sides = get_eye_side_mapping(cfg, dominant_eye);
+@@ -227,8 +228,9 @@
+     fprintf('Face contrast for ALL trials: %.3f\n', cfg.face_contrast);
+     % eye tracking: everything needed to interpret this EDF file on its own
+     % (two short messages: the EyeLink host truncates messages longer than ~250 characters)
+-    et_msg('SESSION_INFO participant=%s dominant_eye=%s mask_screen_half=%s face_screen_half=%s face_contrast=%.4f', ...
+-        participant_id, dominant_eye, sides.dominant_screen_half, sides.nondominant_screen_half, cfg.face_contrast);
++    et_msg('SESSION_INFO participant=%s dominant_eye=%s eye_method=%s mask_screen_half=%s face_screen_half=%s face_contrast=%.4f ifi=%.6f refresh_hz=%.2f', ...
++        participant_id, dominant_eye, dominant_eye_method, sides.dominant_screen_half, sides.nondominant_screen_half, ...
++        cfg.face_contrast, ifi, 1/ifi);
+     et_msg('SESSION_GEOMETRY viewing_cm=%.1f screen_cm=%.1fx%.1f frame_deg=%.2f face_deg=%.2fx%.2f face_ecc_deg=%.2f', ...
+         cfg.viewing_distance_cm, cfg.screen_width_cm, cfg.screen_height_cm, cfg.fusion_frame_deg, ...
+         cfg.face_width_deg, cfg.face_height_deg, cfg.face_eccentricity_deg);
+@@ -255,7 +257,7 @@
+     schedule = generate_block_schedule(cfg, participant_id);
+     % keep the exact settings and trial schedule (incl. rng seed) of this session next to the data
+     try
+-        save(fullfile(data_dir, sprintf('p%s_main_config_schedule_%s.mat', participant_id, datestr(now, 'yyyymmdd_HHMM'))), 'cfg', 'schedule');
++        save(fullfile(data_dir, sprintf('p%s_main_config_schedule_%s.mat', participant_id, datestr(now, 'yyyymmdd_HHMM'))), 'cfg', 'schedule', 'dominant_eye', 'dominant_eye_method', 'ifi');
+     catch save_err
+         warning('Could not save the config/schedule file: %s', save_err.message);
+     end
+@@ -288,6 +290,7 @@
+             @(c) flip_probe_screen(win, cfg, frameTex, winRect, c.frameDestRects, ppd, instruction_lines));
+ 
+         n_trials = numel(block.trials);
++        block_paused = false(1, n_trials);   % trials after which the pause screen was used (for the probe log)
+         for t = 1:n_trials
+             trial = block.trials(t);
+             ctx.trial_num = t;
+@@ -297,6 +300,8 @@
+                 sides.dominant_screen_half, sides.nondominant_screen_half, ...
+                 faceTextures, maskTextures, frameTex, ctx.frameDestRects);
+ 
++            block_paused(t) = logical(result.pause_requested);
++
+             % geometry this trial was actually run with (a recalibration after
+             % this trial must not change what is logged for it)
+             trial_eff_sep    = ctx.eff_separation_px;
+@@ -352,7 +357,8 @@
+                 {trial_recalib_ct}, ...
+                 {result.et_gate.status, result.et_gate.wait_s, result.et_gate.offset_x_deg, ...
+                  result.et_gate.offset_y_deg, result.et_gate.n_menu}, ...
+-                {face_pas, face_location_correct}]);
++                {face_pas, face_location_correct}, ...
++                {result.n_missed, result.n_late_frames}]);
+ 
+             fprintf('  Trial %d/%d: targets=%d/%d, response=%s, correct=%d%s\n', ...
+                 t, n_trials, result.n_targets_actual, result.n_targets_requested, ...
+@@ -365,10 +371,18 @@
+             probe_fired = ~isempty(probe_idx);
+             if probe_fired
+                 fprintf('  -- Probe %d of %d --\n', probe_idx, numel(block.probe_trials));
+-                et_msg('PROBE_START block=%d trial=%d probe=%d', b, t, probe_idx);
++                % pre-probe window = the cfg.probe_window_trials trials up to and including this one
++                win_first = max(1, t - cfg.probe_window_trials + 1);
++                win_last  = t;
++                n_paused_win = sum(block_paused(win_first:win_last));
++                paused_in_window = double(n_paused_win > 0);
++                et_msg('PROBE_START block=%d trial=%d probe=%d attention=%s awareness=%s emotion=%s window=%d-%d paused=%d n_paused=%d', ...
++                    b, t, probe_idx, block.attention, block.awareness, block.emotion, win_first, win_last, paused_in_window, n_paused_win);
+                 probe_result = run_probe_sequence(win, cfg, winRect, frameTex, ctx.frameDestRects, ppd, schedule.probe1_order);
++                et_msg('PROBE1_RESULT order=%s key=%s raw=%s label=%s', probe_result.probe1_order_shown, ...
++                    probe_result.probe1_key, probe_result.probe1_key_raw, probe_result.probe1_label);
+                 et_msg('PROBE_END block=%d trial=%d probe=%d', b, t, probe_idx);
+-                append_csv_row(probe_log_path, { ...
++                append_csv_row(probe_log_path, [{ ...
+                     participant_id, b, t, ...
+                     probe_result.probe1_label, probe_result.probe1_rt_s, ...
+                     probe_result.probe2_label, probe_result.probe2_rt_s, ...
+@@ -377,7 +391,13 @@
+                     probe_result.emotionality, probe_result.emotionality_rt_s, ...
+                     probe_result.temporality, probe_result.temporality_rt_s, ...
+                     probe_result.current_concerns, probe_result.current_concerns_rt_s, ...
+-                    probe_idx});
++                    probe_idx, ...
++                    block.attention, block.awareness, block.emotion, ...
++                    probe_result.probe1_order_shown, probe_result.probe1_key, probe_result.probe1_key_raw, ...
++                    probe_ev_value(probe_result, 'probe2', 'order'), probe_ev_value(probe_result, 'emotion', 'order'), ...
++                    win_first, win_last, paused_in_window, n_paused_win, ...
++                    probe_result.probe_on_vbl, probe_result.probe_off_vbl}, ...
++                    probe_event_cells(probe_result)]);
+ 
+                 fprintf('  Probe1: %s\n', probe_result.probe1_label);
+             end
+@@ -562,13 +582,23 @@
+     trial_header = [trial_header, {'et_gate_status','et_gate_wait_s','et_gate_offset_x_deg','et_gate_offset_y_deg','et_gate_menu_count'}];
+     % perceptual awareness scale (new columns, last)
+     trial_header = [trial_header, {'face_pas','face_location_correct'}];
++    % stream timing check: flips PTB reported as missed deadlines, and VBL gaps > 1.5 x ifi (both should be 0)
++    trial_header = [trial_header, {'n_missed','n_late_frames'}];
+     append_csv_row(trial_log_path, trial_header);
+ 
+     probe_header = {'participant_id','block_num','trial_num', ...
+         'probe1_label','probe1_rt_s','probe2_label','probe2_rt_s', ...
+         'metaawareness','metaawareness_rt_s','vividness','vividness_rt_s','emotionality','emotionality_rt_s', ...
+         'temporality','temporality_rt_s','current_concerns','current_concerns_rt_s', ...
+-        'probe_index'};   % probe_index = 1st, 2nd, ... probe within the block (new column, last)
++        'probe_index', ...   % probe_index = 1st, 2nd, ... probe within the block (new column, last)
++        'block_attention','block_awareness','block_emotion', ...
++        'probe1_option_order','probe1_key','probe1_key_raw','probe2_option_order','emotion_option_order', ...   % options top to bottom, '|'-separated
++        'pre_probe_window_first_trial','pre_probe_window_last_trial', ...   % trials of this block in the pre-probe window
++        'paused_in_window','n_paused_in_window', ...                        % pause screen used after a trial inside that window
++        'probe_on_vbl','probe_off_vbl'};
++    for qn = probe_question_names()
++        probe_header = [probe_header, {[qn{1} '_on_vbl'], [qn{1} '_response_abs_s'], [qn{1} '_off_vbl']}]; %#ok<AGROW>
++    end
+     append_csv_row(probe_log_path, probe_header);
+ 
+     events_header = {'participant_id','block_num','trial_num','event_type', ...
+@@ -577,3 +607,36 @@
+ 
+     fprintf('Trial log: %s\nProbe log: %s\nEvents log: %s\n', trial_log_path, probe_log_path, events_log_path);
+ end
++
++
++function names = probe_question_names()
++% fixed order of the probe questions for the per-question timestamp columns
++    names = {'probe1','probe2','meta','vivid','emotion','temporal','concerns'};
++end
++
++
++function cells = probe_event_cells(pr)
++% {on_vbl, response_abs_s, off_vbl} for every probe question, in probe_question_names order;
++% questions skipped by the branching logic are NaN (written as empty fields).
++    names = probe_question_names();
++    cells = cell(1, 3 * numel(names));
++    for i = 1:numel(names)
++        cells{3*i-2} = probe_ev_value(pr, names{i}, 'on_vbl');
++        cells{3*i-1} = probe_ev_value(pr, names{i}, 'resp_abs_s');
++        cells{3*i}   = probe_ev_value(pr, names{i}, 'off_vbl');
++    end
++end
++
++
++function v = probe_ev_value(pr, name, field)
++% one field of the event logged for probe question <name>; NaN (numeric fields) or ''
++% (text fields) if that question was not shown in this probe sequence
++    v = NaN;
++    if strcmp(field, 'order'), v = ''; end
++    for k = 1:numel(pr.events)
++        if strcmp(pr.events(k).name, name)
++            v = pr.events(k).(field);
++            return;
++        end
++    end
++end
+--- orig/run_full_trial.m	2026-12-06 12:03:00.019439251 +0000
++++ CFS_EMO_ET-main/run_full_trial.m	2026-12-06 12:03:00.061352702 +0000
+@@ -24,7 +24,13 @@
+ %       .mask_event_log        (per-mask-frame onset log, from run_trial_stimulus_stream;
+ %                                 empty struct array for aware trials)
+ %       .fixation_onset_vbl    (VBL time the fixation cross first appeared)
+-%       .trial_start_vbl       (VBL time fixation ended / RSVP+face(+mask) began)
++%       .trial_start_vbl       (VBL time of the FIRST frame of the RSVP+face(+mask) stream =
++%                                 stimulus onset; identical to the EDF STIM_ONSET time)
++%       .fixation_end_vbl      (VBL of the extra end-of-fixation flip, one frame BEFORE
++%                                 trial_start_vbl; kept for reference only)
++%       .n_stream_frames       (frames flipped in the stream)
++%       .n_missed              (stream flips that PTB reported as missed deadlines; should be 0)
++%       .n_late_frames         (stream frame gaps > 1.5 x ifi, from the VBL timestamps)
+ %       .trial_rsvp_end_vbl    (VBL time RSVP stream ended)
+ %       .iti_onset_vbl         (VBL time the post-response blank ITI began)
+ %       .is_catch              (logical; true if a black square replaced the face this trial)
+@@ -82,17 +88,19 @@
+     end
+ 
+     n_fix_frames = round(cfg.pretrial_fixation_s / ifi);
+-    trial_start_vbl = Screen('Flip', win, fixation_onset_vbl + (n_fix_frames - 0.5) * ifi);
++    fixation_end_vbl = Screen('Flip', win, fixation_onset_vbl + (n_fix_frames - 0.5) * ifi);
+     % NOTE: this flip still shows the same fixation content (nothing new
+     % drawn since the last Flip call) -- it exists purely to mark the
+     % precise end-of-fixation timestamp that the RSVP stream continues
+     % from. This matches the frame-counting pattern used elsewhere.
+-    % trial_start_vbl also marks the face's onset, since the face begins
+-    % simultaneously with the RSVP stream (not during fixation).
++    % This flip is one frame BEFORE the first stream frame, so it is NOT the
++    % stimulus onset: the true onset (face + arrows + mask) is returned by the
++    % stream function as first_stream_vbl and is what trial_start_vbl holds.
+ 
+     % --- RSVP + face + mask stream ---
+     stream_log = run_trial_stimulus_stream(win, cfg, ifi, ppd, trial, awareness, frame_centers, ...
+-        dominant_side, nondominant_side, faceTextures, maskTextures, frameTex, frameDestRects, trial_start_vbl);
++        dominant_side, nondominant_side, faceTextures, maskTextures, frameTex, frameDestRects, fixation_end_vbl);
++    trial_start_vbl = stream_log.first_stream_vbl;   % true first stream frame (= EDF STIM_ONSET)
+     et_msg('STREAM_END vbl=%.6f', stream_log.trial_end_vbl);
+ 
+         % --- forced face report? (set by cfg.forced_face_report_mode) ---
+@@ -175,6 +183,10 @@
+     trial_result.pretrial_fixation_onset_vbl = pre_fix_vbl;
+     trial_result.fixation_onset_vbl = fixation_onset_vbl;
+     trial_result.trial_start_vbl = trial_start_vbl;
++    trial_result.fixation_end_vbl = fixation_end_vbl;
++    trial_result.n_stream_frames = stream_log.n_frames;
++    trial_result.n_missed = stream_log.n_missed;
++    trial_result.n_late_frames = stream_log.n_late_frames;
+     trial_result.trial_rsvp_end_vbl = stream_log.trial_end_vbl;
+     trial_result.iti_onset_vbl = iti_onset_vbl;
+     trial_result.is_catch = isfield(trial, 'is_catch') && trial.is_catch;
+--- orig/run_probe1.m	2026-12-06 12:03:00.019482902 +0000
++++ CFS_EMO_ET-main/run_probe1.m	2026-12-06 12:03:52.498618017 +0000
+@@ -1,4 +1,4 @@
+-function [label, rt_s] = run_probe1(win, cfg, winRect, frameTex, frameDestRects, ppd, probe1_order)
++function [label, rt_s, ev] = run_probe1(win, cfg, winRect, frameTex, frameDestRects, ppd, probe1_order)
+ % RUN_PROBE1  "What were you just thinking about, right before this
+ % question appeared?" -- 5 options (on-task/SDT/TRI/SIT/blank-mind),
+ % displayed in THIS PARTICIPANT'S counterbalanced order (probe1_order,
+@@ -12,6 +12,7 @@
+ %           'TRI','SIT', or 'blank-mind'), regardless of which key/
+ %           position it was displayed at for this participant
+ %   rt_s  - response time in seconds
++%   ev    - timestamps / raw key / option order (see probe_question_io)
+ 
+     lines = {'What were you just thinking about,', ...
+               'right before this question appeared?', ''};
+@@ -19,10 +20,8 @@
+         lines{end+1} = sprintf('%d - %s', i, cfg.probe1_display_text(probe1_order{i})); %#ok<AGROW>
+     end
+ 
+-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
+-    Screen('Flip', win);
+-
+-    [key, rt_s] = collect_keypress_response(cfg.keys.probe1_keys, win);
++    [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, lines, cfg.keys.probe1_keys, 'probe1');
+     idx = str2double(key);
+     label = probe1_order{idx};
++    ev.order = strjoin(probe1_order, '|');   % option order shown, top to bottom (key 1 = first)
+ end
+--- orig/run_probe2.m	2026-12-06 12:03:00.019490533 +0000
++++ CFS_EMO_ET-main/run_probe2.m	2026-12-06 12:03:52.498884662 +0000
+@@ -1,4 +1,4 @@
+-function [label, rt_s] = run_probe2(win, cfg, winRect, frameTex, frameDestRects, ppd)
++function [label, rt_s, ev] = run_probe2(win, cfg, winRect, frameTex, frameDestRects, ppd)
+ % RUN_PROBE2  "Which stimulus from the task was your thought related to?"
+ % Only shown if Probe 1's answer was SDT. Fixed display order (not
+ % counterbalanced -- only probe1's order was specified as needing that).
+@@ -16,10 +16,8 @@
+         lines{end+1} = sprintf('%d - %s', i, cfg.probe2_display_text(opts{i})); %#ok<AGROW>
+     end
+ 
+-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
+-    Screen('Flip', win);
+-
+-    [key, rt_s] = collect_keypress_response(cfg.keys.probe2_keys, win);
++    [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, lines, cfg.keys.probe2_keys, 'probe2');
+     idx = str2double(key);
+     label = opts{idx};
++    ev.order = strjoin(opts, '|');   % randomised every time, so log what was shown
+ end
+--- orig/run_probe3_metaawareness.m	2026-12-06 12:03:00.019498757 +0000
++++ CFS_EMO_ET-main/run_probe3_metaawareness.m	2026-12-06 12:03:52.499658591 +0000
+@@ -1,4 +1,4 @@
+-function [answer, rt_s] = run_probe3_metaawareness(win, cfg, winRect, frameTex, frameDestRects, ppd)
++function [answer, rt_s, ev] = run_probe3_metaawareness(win, cfg, winRect, frameTex, frameDestRects, ppd)
+ % RUN_PROBE3_METAAWARENESS  "Were you aware of having the thought before
+ % the thought probe appeared?" Left arrow = yes, Right arrow = no
+ % (as specified).
+@@ -13,10 +13,7 @@
+               'before the thought probe appeared?', '', ...
+               sprintf('%s = Yes        %s = No', cfg.keys.yesno_keys.yes, cfg.keys.yesno_keys.no)};
+ 
+-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
+-    Screen('Flip', win);
+-
+-    [key, rt_s] = collect_keypress_response({cfg.keys.yesno_keys.yes, cfg.keys.yesno_keys.no}, win);
++    [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, lines, {cfg.keys.yesno_keys.yes, cfg.keys.yesno_keys.no}, 'meta');
+     if strcmp(key, cfg.keys.yesno_keys.yes)
+         answer = 'yes';
+     else
+--- orig/run_probe_emotionality.m	2026-12-06 12:03:00.019505874 +0000
++++ CFS_EMO_ET-main/run_probe_emotionality.m	2026-12-06 12:03:52.499144378 +0000
+@@ -1,4 +1,4 @@
+-function [answer, rt_s] = run_probe_emotionality(win, cfg, winRect, frameTex, frameDestRects, ppd)
++function [answer, rt_s, ev] = run_probe_emotionality(win, cfg, winRect, frameTex, frameDestRects, ppd)
+ % RUN_PROBE_EMOTIONALITY  "Was the thought: (1) positive, (2) negative,
+ % or (3) neutral?" Number keys 1-3. Asked after vividness, before temporality.
+ %
+@@ -18,10 +18,8 @@
+         lines{end+1} = sprintf('%d - %s', i, display_text.(options{i})); %#ok<AGROW>
+     end
+ 
+-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
+-    Screen('Flip', win);
+-
+-    [key, rt_s] = collect_keypress_response({'1','2','3'}, win);
++    [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, lines, {'1','2','3'}, 'emotion');
+     idx = str2double(key);
+     answer = options{idx};
++    ev.order = strjoin(options, '|');   % randomised every time, so log what was shown
+ end
+--- orig/run_probe_sequence.m	2026-12-06 12:03:00.019513884 +0000
++++ CFS_EMO_ET-main/run_probe_sequence.m	2026-12-06 12:03:52.501070216 +0000
+@@ -27,15 +27,21 @@
+ %       .emotionality, .emotionality_rt_s         ('positive'/'negative'/'neutral'; [] / NaN if on-task)
+ %       .temporality, .temporality_rt_s           ([] / NaN if on-task)
+ %       .current_concerns, .current_concerns_rt_s ([] / NaN if on-task)
++%       .events                                   struct array, one per question shown: name,
++%                                                  on_vbl, resp_abs_s, off_vbl, key, raw_key, order
++%       .probe_on_vbl, .probe_off_vbl              first question on / last question cleared
++%       .probe1_key, .probe1_key_raw, .probe1_order_shown   (order = 'a|b|c|d|e', top to bottom)
+ 
+     probe_result = struct();
+ 
+-    [probe_result.probe1_label, probe_result.probe1_rt_s] = ...
++    [probe_result.probe1_label, probe_result.probe1_rt_s, ev] = ...
+         run_probe1(win, cfg, winRect, frameTex, frameDestRects, ppd, probe1_order);
++    ev_list = ev;   % one entry per question shown, in order (see probe_question_io)
+ 
+     % --- Probe 2: only if the thought was stimulus-dependent ---
+     if strcmp(probe_result.probe1_label, 'SDT')
+-        [probe_result.probe2_label, probe_result.probe2_rt_s] = run_probe2(win, cfg, winRect, frameTex, frameDestRects, ppd);
++        [probe_result.probe2_label, probe_result.probe2_rt_s, ev] = run_probe2(win, cfg, winRect, frameTex, frameDestRects, ppd);
++        ev_list(end+1) = ev;
+     else
+         probe_result.probe2_label = [];
+         probe_result.probe2_rt_s = NaN;
+@@ -69,20 +75,33 @@
+     for qi = 1:numel(queue)
+         switch queue{qi}
+             case 'meta'
+-                [probe_result.metaawareness, probe_result.metaawareness_rt_s] = ...
++                [probe_result.metaawareness, probe_result.metaawareness_rt_s, ev] = ...
+                     run_probe3_metaawareness(win, cfg, winRect, frameTex, frameDestRects, ppd);
++                ev_list(end+1) = ev;
+             case 'vivid'
+-                [probe_result.vividness, probe_result.vividness_rt_s] = ...
+-                    run_scale_probe(win, cfg, winRect, frameTex, frameDestRects, ppd, 'How vivid was the thought?');
++                [probe_result.vividness, probe_result.vividness_rt_s, ev] = ...
++                    run_scale_probe(win, cfg, winRect, frameTex, frameDestRects, ppd, 'How vivid was the thought?', 'vivid');
++                ev_list(end+1) = ev;
+             case 'emotion'
+-                [probe_result.emotionality, probe_result.emotionality_rt_s] = ...
++                [probe_result.emotionality, probe_result.emotionality_rt_s, ev] = ...
+                     run_probe_emotionality(win, cfg, winRect, frameTex, frameDestRects, ppd);
++                ev_list(end+1) = ev;
+             case 'temporal'
+-                [probe_result.temporality, probe_result.temporality_rt_s] = ...
++                [probe_result.temporality, probe_result.temporality_rt_s, ev] = ...
+                     run_probe_temporality(win, cfg, winRect, frameTex, frameDestRects, ppd);
++                ev_list(end+1) = ev;
+             case 'concerns'
+-                [probe_result.current_concerns, probe_result.current_concerns_rt_s] = ...
++                [probe_result.current_concerns, probe_result.current_concerns_rt_s, ev] = ...
+                     run_scale_probe(win, cfg, winRect, frameTex, frameDestRects, ppd, ...
+-                    sprintf('Rate the extent to which your thought was relevant\nto your everyday goals, concerns and worries.'));
++                    sprintf('Rate the extent to which your thought was relevant\nto your everyday goals, concerns and worries.'), 'concerns');
++                ev_list(end+1) = ev;
+         end
+     end
++
++    % timestamps / raw key / option order for the logs
++    probe_result.events = ev_list;                       % one struct per question shown
++    probe_result.probe_on_vbl = ev_list(1).on_vbl;       % first question on screen
++    probe_result.probe_off_vbl = ev_list(end).off_vbl;   % last question cleared
++    probe_result.probe1_key = ev_list(1).key;
++    probe_result.probe1_key_raw = ev_list(1).raw_key;
++    probe_result.probe1_order_shown = ev_list(1).order;
+--- orig/run_probe_temporality.m	2026-12-06 12:03:00.019524254 +0000
++++ CFS_EMO_ET-main/run_probe_temporality.m	2026-12-06 12:03:52.499393880 +0000
+@@ -1,4 +1,4 @@
+-function [answer, rt_s] = run_probe_temporality(win, cfg, winRect, frameTex, frameDestRects, ppd)
++function [answer, rt_s, ev] = run_probe_temporality(win, cfg, winRect, frameTex, frameDestRects, ppd)
+ % RUN_PROBE_TEMPORALITY  "Was the thought about (a) the present, (b) the
+ % past, (c) the future or (d) atemporal?" Number keys 1-4.
+ %
+@@ -12,10 +12,7 @@
+     lines = {'Was the thought about:', '', ...
+               '1 - The present', '2 - The past', '3 - The future', '4 - Atemporal (no specific time)'};
+ 
+-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
+-    Screen('Flip', win);
+-
+-    [key, rt_s] = collect_keypress_response({'1','2','3','4'}, win);
++    [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, lines, {'1','2','3','4'}, 'temporal');
+     idx = str2double(key);
+     answer = options{idx};
+ end
+--- orig/run_scale_probe.m	2026-12-06 12:03:00.019539758 +0000
++++ CFS_EMO_ET-main/run_scale_probe.m	2026-12-06 12:03:52.499952999 +0000
+@@ -1,4 +1,4 @@
+-function [rating, rt_s] = run_scale_probe(win, cfg, winRect, frameTex, frameDestRects, ppd, question_text)
++function [rating, rt_s, ev] = run_scale_probe(win, cfg, winRect, frameTex, frameDestRects, ppd, question_text, name)
+ % RUN_SCALE_PROBE  Generic 1-7 rating scale probe (used for both the
+ % vividness index and the current-concerns index -- same response format,
+ % different question text).
+@@ -13,11 +13,12 @@
+ %   rating - integer 1-7
+ %   rt_s   - response time in seconds
+ 
+-    lines = {question_text, '', '1 = low/not at all ... 7 = high/very much'};
++    if nargin < 8 || isempty(name)
++        name = 'scale';   % question name used in the logs ('vivid' / 'concerns' from run_probe_sequence)
++    end
+ 
+-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
+-    Screen('Flip', win);
++    lines = {question_text, '', '1 = low/not at all ... 7 = high/very much'};
+ 
+-    [key, rt_s] = collect_keypress_response(cfg.keys.scale_keys, win);
++    [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, lines, cfg.keys.scale_keys, name);
+     rating = str2double(key);
+ end
+--- orig/run_trial_stimulus_stream.m	2026-12-06 12:03:00.019559254 +0000
++++ CFS_EMO_ET-main/run_trial_stimulus_stream.m	2026-12-06 12:03:00.060588037 +0000
+@@ -40,7 +40,15 @@
+ %       .mask_events(1:M) - one entry per DISTINCT mask frame actually
+ %                            shown (only populated for unaware trials):
+ %                             .mask_id, .actual_onset_s
++%       .first_stream_vbl - VBL time of the FIRST frame of the stream (the true
++%                            onset of the face, the first arrow and the mask;
++%                            the same frame the EDF STIM_ONSET message refers to)
+ %       .trial_end_vbl    - VBL time of the last frame of the RSVP stream
++%       .n_frames         - number of frames flipped in this stream
++%       .n_missed         - number of flips whose 'Missed' output was > 0
++%                            (PTB's deadline-miss report); should be 0
++%       .n_late_frames    - number of frame-to-frame VBL gaps > 1.5 x ifi
++%                            (independent check from the VBL timestamps)
+ %       .face_report      - struct: .reported (logical), .side ('left'/
+ %                            'right'/[]), .report_abs_time_s (NaN if not
+ %                            reported). Only meaningful for unaware
+@@ -115,12 +123,21 @@
+     log.items = struct('is_target', {}, 'color', {}, 'orientation', {}, 'actual_onset_s', {});
+     log.mask_events = struct('mask_id', {}, 'actual_onset_s', {});
+     log.face_report = struct('reported', false, 'side', [], 'report_abs_time_s', NaN);
++    log.first_stream_vbl = NaN;
+     log.pause_requested = false; % sticky flag: set true if the pause key is pressed at any point during this stream
+ 
+     vbl_prev = vbl_start;
+     last_item_idx = -1;
+     last_mask_frame_idx = -1;
+ 
++    vbl_all = nan(1, total_frames);      % VBL of every flip in the stream
++    missed_all = nan(1, total_frames);   % PTB 'Missed' output of every flip
++
++    % Raise priority for the stream only. The onCleanup guard puts it back to
++    % 0 even if the stream is left through an error (e.g. Escape).
++    Priority(MaxPriority(win));
++    priority_guard = onCleanup(@() Priority(0)); %#ok<NASGU>
++
+     for f = 1:total_frames
+         item_idx = min(n_items, floor((f-1) / cycle_frames) + 1);
+         cyc_pos = mod(f-1, cycle_frames);
+@@ -181,11 +198,14 @@
+         end
+ 
+         target_time = vbl_prev + (1 - 0.5) * ifi; % schedule for the very next frame
+-        vbl = Screen('Flip', win, target_time);
++        [vbl, ~, ~, missed] = Screen('Flip', win, target_time);
+         vbl_prev = vbl;
++        vbl_all(f) = vbl;
++        missed_all(f) = missed;
+ 
+         if f == 1
+             % first frame of the stream = onset of the face, the arrows and (unaware) the mask
++            log.first_stream_vbl = vbl;
+             et_msg('STIM_ONSET vbl=%.6f face_side=%s', vbl, trial.face_side);
+         end
+ 
+@@ -199,9 +219,59 @@
+         if is_unaware && mask_frame_idx ~= last_mask_frame_idx
+             log.mask_events(end+1) = struct('mask_id', trial.mask_ids(mask_frame_idx), 'actual_onset_s', vbl);
+             last_mask_frame_idx = mask_frame_idx;
+-            et_msg('MASK %d id=%d vbl=%.6f', numel(log.mask_events), trial.mask_ids(mask_frame_idx), vbl);
++            % (no per-mask EyeLink message: ~50 messages in a few seconds
++            % overflow the link queue -- the whole sequence is sent once
++            % after the stream, see send_mask_seq below)
+         end
+     end
+ 
++    Priority(0);   % back to normal priority as soon as the stream is over
++
+     log.trial_end_vbl = vbl_prev;
++    log.n_frames = total_frames;
++    log.n_missed = sum(missed_all > 0);
++    log.n_late_frames = sum(diff(vbl_all) > 1.5 * ifi);
++
++    % one message with every mask id shown (onsets are in log.mask_events)
++    send_mask_seq(log.mask_events, n_frames_per_mask);
++end
++
++
++function send_mask_seq(mask_events, frames_per_mask)
++% Send the mask sequence as ONE message: MASK_SEQ n=.. frames_per_mask=.. vbl0=.. ids=..
++% Mask k was on screen from vbl0 + (k-1)*frames_per_mask*ifi (exact onsets: events CSV).
++% The EyeLink host truncates messages longer than ~250 characters, so a very long
++% sequence is split into numbered parts (normally it fits in one).
++    if isempty(mask_events)
++        return;
++    end
++    ids = [mask_events.mask_id];
++    vbl0 = mask_events(1).actual_onset_s;
++    max_chars = 170;
++    parts = {};
++    cur = '';
++    for k = 1:numel(ids)
++        s = sprintf('%d', ids(k));
++        if isempty(cur)
++            cand = s;
++        else
++            cand = [cur ',' s];
++        end
++        if numel(cand) > max_chars
++            parts{end+1} = cur; %#ok<AGROW>
++            cur = s;
++        else
++            cur = cand;
++        end
++    end
++    parts{end+1} = cur;
++    for p = 1:numel(parts)
++        if numel(parts) == 1
++            et_msg('MASK_SEQ n=%d frames_per_mask=%d vbl0=%.6f ids=%s', numel(ids), frames_per_mask, vbl0, parts{p});
++        else
++            et_msg('MASK_SEQ part=%d/%d n=%d frames_per_mask=%d vbl0=%.6f ids=%s', ...
++                p, numel(parts), numel(ids), frames_per_mask, vbl0, parts{p});
++            WaitSecs(0.002);
++        end
++    end
+ end
+--- /dev/null	2026-12-04 22:33:05.036302363 +0000
++++ CFS_EMO_ET-main/test_timing_20_trials.m	2026-12-06 12:05:07.440429016 +0000
+@@ -0,0 +1,83 @@
++% TEST_TIMING_20_TRIALS  Run 20 real trials on the experiment display and report
++% how many frames were missed. Run this on the 240 Hz monitor BEFORE the first
++% participant. PASS = n_missed is 0 (or very close) in every trial.
++%
++% HOW TO RUN:
++%   1. Same folder as all the other .m files; real face and mask files in place.
++%   2. Type:  test_timing_20_trials
++%   3. Type the dominant eye, then do the fusion calibration as usual.
++%   4. Answer each count with 0-5 (the answer does not matter for this test).
++%
++% Uses an UNAWARE block (face + flickering mask: the heaviest drawing load).
++% Sync tests are switched ON here on purpose -- if they fail, fix that first.
++% Eye tracking stays off; the timing of the stream does not depend on it.
++%
++% If it gets stuck: Ctrl+C, then type "sca" and Enter.
++
++try
++    dominant_eye = lower(strtrim(input('Dominant eye for this test (left/right): ', 's')));
++    if ~ismember(dominant_eye, {'left','right'})
++        error('test_timing_20_trials:badInput', 'Must type left or right.');
++    end
++
++    PsychDefaultSetup(2);
++    Screen('Preference', 'SkipSyncTests', 0);   % real timing: do not skip
++
++    cfg = config_experiment();
++    [win, winRect, ppd, ifi] = open_experiment_window(cfg, true);   % errors unless 240 +/- 2 Hz
++
++    sides = get_eye_side_mapping(cfg, dominant_eye);
++    frameImg = build_fusion_frame_texture(cfg, ppd);
++    frameTex = Screen('MakeTexture', win, frameImg);
++    frameSizePx = size(frameImg, 1);
++
++    separation_px = run_fusion_calibration(win, cfg, ppd, 1, '1');
++    centers = compute_frame_centers(winRect, separation_px);
++    frameDestRects = struct();
++    frameDestRects.left  = CenterRectOnPoint([0 0 frameSizePx frameSizePx], centers.left(1),  centers.left(2));
++    frameDestRects.right = CenterRectOnPoint([0 0 frameSizePx frameSizePx], centers.right(1), centers.right(2));
++
++    faceTextures = preload_face_textures(win, cfg);
++    maskTextures = preload_mask_textures(win, cfg);
++
++    sched = generate_block_schedule(cfg, 1, 42);
++    b = find(strcmpi({sched.blocks.awareness}, 'unaware'), 1);
++    block = sched.blocks(b);
++    n_test = min(20, numel(block.trials));
++
++    n_missed = nan(1, n_test);
++    n_late = nan(1, n_test);
++    n_frames = nan(1, n_test);
++    stream_s = nan(1, n_test);
++    for t = 1:n_test
++        trial = block.trials(t);
++        result = run_full_trial(win, cfg, ifi, ppd, trial, block.awareness, centers, ...
++            sides.dominant_screen_half, sides.nondominant_screen_half, ...
++            faceTextures, maskTextures, frameTex, frameDestRects);
++        n_missed(t) = result.n_missed;
++        n_late(t) = result.n_late_frames;
++        n_frames(t) = result.n_stream_frames;
++        stream_s(t) = result.trial_rsvp_end_vbl - result.trial_start_vbl;
++        fprintf('Trial %2d/%d: frames=%d  n_missed=%d  n_late_frames=%d  stream=%.4fs\n', ...
++            t, n_test, n_frames(t), n_missed(t), n_late(t), stream_s(t));
++    end
++
++    Screen('CloseAll');
++    sca;
++
++    fprintf('\n--- TIMING SUMMARY (%d trials, ifi = %.6f s = %.2f Hz) ---\n', n_test, ifi, 1/ifi);
++    fprintf('Item = %.1f frames, blank = %.1f frames, mask = %.1f frames (should all be whole numbers)\n', ...
++        cfg.rsvp_item_duration_s/ifi, cfg.rsvp_isi_s/ifi, cfg.mask_frame_duration_s/ifi);
++    fprintf('Missed flips: total %d, worst trial %d, trials with any miss %d\n', ...
++        sum(n_missed), max(n_missed), sum(n_missed > 0));
++    fprintf('Late frames (VBL gap > 1.5 ifi): total %d, worst trial %d\n', sum(n_late), max(n_late));
++    if sum(n_missed) == 0 && sum(n_late) == 0
++        fprintf('PASS: no missed frames.\n');
++    else
++        fprintf('CHECK: misses found. Close other programs, check the graphics driver / refresh rate, and rerun.\n');
++    end
++
++catch ME
++    sca;
++    rethrow(ME);
++end

@@ -71,7 +71,11 @@ that is normally fine, but delete and redo the patch if EyeLink calibration star
 * The face's inner edge is only ~0.2 deg from the centre (ecc 1.6 deg, width 2.8 deg), i.e. it touches
   the arrow area. IA priority is RSVP > FACE > FACE_OPPOSITE > FRAME, and the RSVP IA is +/-0.5 deg.
   Tracker accuracy (~0.5 deg) cannot separate arrow and face inside that overlap.
-* The existing `face_onset` event in the events CSV uses the end-of-fixation flip (`trial_start_vbl`), which is
-  one frame BEFORE the stream's first frame. The EyeLink `STIM_ONSET` message uses the true first frame.
+* `trial_start_vbl` (trials CSV) and the `face_onset` event (events CSV) are now the VBL of the stream's true
+  first frame, the same frame as the EyeLink `STIM_ONSET` message. The extra end-of-fixation flip one frame
+  earlier is kept only as `fixation_end_vbl` in the trial result.
+* Mask onsets are no longer sent one by one (that flooded the link queue). One `MASK_SEQ n= frames_per_mask=
+  vbl0= ids=` message is sent after each stream; exact onsets are in the events CSV.
+* Fusion shift thresholds are now 0.15 deg (drift correction) and 0.5 deg (full calibration): see config_eyetracking.m.
 * UNTESTED on real hardware: this was written without a tracker or MATLAB available. The first live run
   should be done with the experimenter at the host PC.

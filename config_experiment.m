@@ -25,6 +25,11 @@ cfg.probe_trial_range    = [15 36]; % used ONLY when probes_per_block = 1: probe
 cfg.probes_per_block = 2;
 cfg.probe_first_min  = 12;
 cfg.probe_min_gap    = 12;
+cfg.probe_window_trials = 12;  % length of the pre-probe window (trials up to and including the probe trial); logged in the probe CSV
+
+% --- required display refresh rate for the main session (checked in open_experiment_window) ---
+cfg.required_refresh_hz     = 240;
+cfg.required_refresh_tol_hz = 2;
 cfg.n_catch_trials_per_block = 3;   % trials where a black square replaces the face (instead of, not in addition to, 3 of the 36 trials)
 
 % target-count ranges per load (from RSVP perceptual-load task spec)
@@ -37,6 +42,7 @@ cfg.rsvp_isi_s           = 133 / 1000;  % 133ms blank gap between items (changed
 cfg.pretrial_fixation_s  = 0.2;            % 200ms fixation cross at the very start of every trial
 cfg.fixation_cross_deg   = 0.5;            % size of that cross
 cfg.fixation_cross_thickness_deg = 0.06;
+cfg.display_warmup_s     = 1.0;            % flip the fusion frames this long before a trial if the display was idle > 0.5 s (after pause / probe / recalibration); 0 = off
 cfg.iti_s                = 1.5;            % inter-trial interval within a block (changed from 1.5s)
 cfg.max_response_time_s  = 3.0;            % max time to report target count for a trial
 cfg.rsvp_n_items = 12;
@@ -199,13 +205,15 @@ cfg.quest_prior_sd = 1.5;               % log10 units
 cfg.quest_p_threshold = 0.75;
 cfg.quest_beta = 3.5;
 cfg.quest_delta = 0.02;
-cfg.quest_gamma = 0.05;                 % guess rate is near 0 because "did not see" is an option
-cfg.quest_min_trials = 20;
+cfg.quest_gamma = 0.5;                  % guess rate: forced LEFT / RIGHT choice (2AFC)
+cfg.quest_min_trials = 40;
 cfg.quest_max_trials = 80;
-cfg.quest_sd_stop = 0.15;               % stop early once the estimate is this stable
+cfg.quest_sd_stop = 0.15;               % stop early once the estimate is this stable ...
+cfg.quest_min_failures = 6;             % ... but only after this many non-correct trials (a long run of correct answers has not converged)
+cfg.quest_side_block = 8;               % face side: equal left/right within every block of this many trials (even number)
+cfg.quest_side_gap_warn = 0.25;         % warn if left/right accuracy differ by more than this
 cfg.quest_min_contrast = 0.01;
 cfg.unaware_contrast_fraction = 0.5;    % main-task contrast = this x participant threshold
-cfg.keys.quest_none_key = 'DownArrow';  % "did not see a face"
 
 %% ---- Face report in RSVP practice and main task (NOT QUEST) -------------
 % Side + 4-level perceptual awareness scale in one key press, after

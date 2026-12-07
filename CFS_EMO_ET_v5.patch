@@ -1,0 +1,503 @@
+diff --git a/CHANGES.md b/CHANGES.md
+index 8c1ed7c..219f0c9 100644
+--- a/CHANGES.md
++++ b/CHANGES.md
+@@ -1,5 +1,31 @@
+ # CFS_emo - changes
+ 
++## Response screen: rating order and letter L
++- A / H = rating 4 (easy to see), S / J = 3, D / K = 2, F / L = 1 (hard to see).
++- The letter L is drawn from solid bars. Not run in MATLAB.
++
++## Graphic face response screen
++- New draw_face_pas_screen.m (replaces the text screen and face_pas_key_lines.m).
++- Keys changed: A S D F = LEFT rated 1 2 3 4; H J K L = RIGHT rated 1 2 3 4.
++- Modified: config_experiment.m, ask_face_pas.m, run_practice_session.m, show_main_instructions.m. Not run in MATLAB.
++
++## QUEST fix
++- Prior limited to thresholds <= 100% contrast; first trial fixed at 100%.
++- Warning and quest_hist.above_ceiling if performance points to a threshold above 100%.
++- cfg.quest_max_trials 50 -> 80.
++- Modified: run_practice_session.m, config_experiment.m. Not run in MATLAB.
++
++## Face report: side + perceptual awareness scale in one key (RSVP practice and main task)
++- After Matthews et al. (2018). A S D F = LEFT, rated 4 3 2 1; J K L ; = RIGHT, rated 1 2 3 4.
++- QUEST is unchanged: ask_face_side.m (LEFT / RIGHT / did not see), success = correct side.
++- New: ask_face_pas.m
++- Modified: config_experiment.m, run_full_trial.m, run_experiment_session.m, run_practice_session.m, show_main_instructions.m
++- face_report_side is the forced choice on every asked trial; face_reported = (PAS >= cfg.pas_seen_min).
++- face_report_rt_s is the RT of the single key press.
++- New last columns: trials CSV face_pas, face_location_correct; practice trials CSV face_pas.
++- Events CSV: new face_pas row. EyeLink message: PAS_RESPONSE.
++- NOT run in MATLAB or on hardware.
++
+ Copy ALL .m files in this zip into your project folder (overwrite the 13 modified ones, add the 7 new ones).
+ Nothing else in the project needs to change.
+ 
+diff --git a/ask_face_pas.m b/ask_face_pas.m
+new file mode 100644
+index 0000000..a858c7b
+--- /dev/null
++++ b/ask_face_pas.m
+@@ -0,0 +1,67 @@
++function [side, pas, secs, rt_s] = ask_face_pas(win, cfg, frameTex, frameDestRects, ppd)
++% ASK_FACE_PAS  Face side AND visibility (1-4 perceptual awareness scale) in
++% ONE key press, after Matthews et al. (2018). Their 8-segment mouse
++% response screen is drawn graphically and mapped onto 8 keys (cfg.keys.pas_left / pas_right).
++% Used in the RSVP practice blocks and the main task. QUEST uses ask_face_side.
++%
++%   [side, pas, secs, rt_s] = ask_face_pas(win, cfg, frameTex, frameDestRects, ppd)
++%
++% OUTPUTS
++%   side - 'left' | 'right' (forced choice)
++%   pas  - rating 1..4
++%   secs - GetSecs timestamp of the key press
++%   rt_s - reaction time from the onset (Flip) of the response screen
++%
++% No time limit. Escape aborts; pause / recalibrate keys are latched.
++
++    KbName('UnifyKeyNames');
++    escKey   = KbName('ESCAPE');
++    pauseKey = KbName(cfg.keys.pause_key);
++    calibKey = KbName(cfg.keys.calib_key);
++
++    keys    = [cfg.keys.pas_left, cfg.keys.pas_right];
++    sides   = [repmat({'left'}, 1, 4), repmat({'right'}, 1, 4)];
++    ratings = [cfg.keys.pas_left_ratings, cfg.keys.pas_right_ratings];
++
++    draw_face_pas_screen(win, cfg, frameTex, frameDestRects);
++    onset = Screen('Flip', win);
++    et_msg('FACE_QUESTION_ON vbl=%.6f', onset);
++
++    while KbCheck; end   % wait until any held key is released
++    idx = [];
++    while isempty(idx)
++        [keyIsDown, secs, keyCode] = KbCheck;
++        if keyIsDown
++            if keyCode(escKey)
++                error('ask_face_pas:userAbort', 'User pressed Escape -- aborting.');
++            end
++            if keyCode(pauseKey)
++                key_flag('pause', 'set');
++            end
++            if keyCode(calibKey)
++                key_flag('calib', 'set');
++            end
++            names = KbName(find(keyCode));
++            if ~iscell(names)
++                names = {names};
++            end
++            % exact key, or key plus its shifted symbol (';:'), so that e.g.
++            % 'd' does not also match 'delete'
++            hit = false(1, numel(keys));
++            for j = 1:numel(keys)
++                hit(j) = any(cellfun(@(n) strcmpi(n, keys{j}) || ...
++                    (numel(n) == 2 && strcmpi(n(1), keys{j})), names));
++            end
++            if sum(hit) == 1   % ignore two response keys held together
++                idx = find(hit);
++            end
++        end
++        WaitSecs(0.001);
++    end
++    side = sides{idx};
++    pas  = ratings(idx);
++    rt_s = secs - onset;
++    et_msg('FACE_RESPONSE %s key_time=%.6f', side, secs);
++    et_msg('PAS_RESPONSE %d key_time=%.6f', pas, secs);
++    while KbCheck; end
++end
+diff --git a/config_experiment.m b/config_experiment.m
+index a42800a..ddf6811 100644
+--- a/config_experiment.m
++++ b/config_experiment.m
+@@ -201,12 +201,27 @@ cfg.quest_beta = 3.5;
+ cfg.quest_delta = 0.02;
+ cfg.quest_gamma = 0.05;                 % guess rate is near 0 because "did not see" is an option
+ cfg.quest_min_trials = 20;
+-cfg.quest_max_trials = 50;
++cfg.quest_max_trials = 80;
+ cfg.quest_sd_stop = 0.15;               % stop early once the estimate is this stable
+ cfg.quest_min_contrast = 0.01;
+ cfg.unaware_contrast_fraction = 0.5;    % main-task contrast = this x participant threshold
+ cfg.keys.quest_none_key = 'DownArrow';  % "did not see a face"
+ 
++%% ---- Face report in RSVP practice and main task (NOT QUEST) -------------
++% Side + 4-level perceptual awareness scale in one key press, after
++% Matthews et al. (2018), Phil Trans R Soc B 373:20170352, Exp. 3.
++% Left hand = face on the LEFT, right hand = RIGHT. 4 = easy to see,
++% 1 = hard to see. The response screen is graphic (draw_face_pas_screen.m).
++cfg.keys.pas_left  = {'a','s','d','f'};
++cfg.keys.pas_left_ratings  = [4 3 2 1];   % A = easy to see ... F = hard to see
++cfg.keys.pas_right = {'h','j','k','l'};
++cfg.keys.pas_right_ratings = [4 3 2 1];   % H = easy to see ... L = hard to see
++cfg.pas_side_labels  = {'L','R'};       % centre boxes: left panel, right panel
++cfg.pas_top_label    = 'easy to see';   % next to rating 4
++cfg.pas_bottom_label = 'hard to see';   % next to rating 1
++cfg.pas_screen_width_frac = 0.84;       % width of the graphic as a fraction of the fusion frame
++cfg.pas_seen_min = 2;   % rating >= this counts as "face seen" (face_reported, aware-leak exclusion)
++
+ %% ---- Probe 1 options (fixed set; per-participant order is counterbalanced) --
+ cfg.probe1_options = {'on-task','SDT','TRI','SIT','blank-mind'};
+ cfg.probe2_options = {'arrows','masks','faces','other'};
+diff --git a/draw_face_pas_screen.m b/draw_face_pas_screen.m
+new file mode 100644
+index 0000000..5381adf
+--- /dev/null
++++ b/draw_face_pas_screen.m
+@@ -0,0 +1,87 @@
++function draw_face_pas_screen(win, cfg, frameTex, frameDestRects)
++% DRAW_FACE_PAS_SCREEN  Graphic side + visibility response screen, laid out
++% like the 8-segment screen of Matthews et al. (2018): two panels (L, R),
++% each split into 4 wedges; top wedge = rating 4, bottom wedge = rating 1.
++% Each wedge shows the KEY to press. Does NOT call Screen('Flip').
++% If cfg.text_only_side is set, the panels appear only in that frame.
++
++    Screen('FillRect', win, cfg.background_rgb);
++    Screen('DrawTexture', win, frameTex, [], frameDestRects.left, 0, 0);
++    Screen('DrawTexture', win, frameTex, [], frameDestRects.right, 0, 0);
++    Screen('TextBackgroundColor', win, []);
++
++    eyes = {'left', 'right'};
++    if isfield(cfg, 'text_only_side')
++        eyes = {lower(cfg.text_only_side)};
++    end
++    oldSize = Screen('TextSize', win);
++    for e = 1:numel(eyes)
++        draw_one(win, cfg, frameDestRects.(eyes{e}));
++    end
++    Screen('TextSize', win, oldSize);
++end
++
++
++function draw_one(win, cfg, frameRect)
++    black = [0 0 0];  white = [255 255 255];  grey = [150 150 150];
++    W = frameRect(3) - frameRect(1);
++    cx = (frameRect(1) + frameRect(3)) / 2;
++    cy = (frameRect(2) + frameRect(4)) / 2;
++    u = cfg.pas_screen_width_frac * W;   % width of the black box; all sizes scale with it
++
++    Screen('FillRect', win, black, [cx - 0.5*u, cy - 0.41*u, cx + 0.5*u, cy + 0.41*u]);
++
++    gap    = 0.036 * u;     % half of the black gap between the panels
++    pw     = 0.29 * u;      % panel width
++    ph     = 0.29 * u;      % panel half-height
++    boxh   = 0.040 * u;     % half-size of the L / R box
++    lw     = max(1, round(0.004 * u));
++    keys    = {cfg.keys.pas_left, cfg.keys.pas_right};
++    ratings = {cfg.keys.pas_left_ratings, cfg.keys.pas_right_ratings};
++
++    for s = 1:2
++        d = 2*s - 3;                  % -1 = left panel, +1 = right panel
++        xin  = cx + d * gap;          % inner edge (next to the middle)
++        xout = cx + d * (gap + pw);   % outer edge
++        Screen('FillRect', win, white, [min(xin,xout), cy - ph, max(xin,xout), cy + ph]);
++        Screen('DrawLine', win, grey, xin, cy, xout, cy - ph, lw);
++        Screen('DrawLine', win, grey, xin, cy, xout, cy,      lw);
++        Screen('DrawLine', win, grey, xin, cy, xout, cy + ph, lw);
++
++        % key letters; positions (from the inner edge) per rating 1..4
++        dx = [0.085 0.21 0.21 0.085] * u;
++        dy = [0.20 0.070 -0.070 -0.20] * u;
++        Screen('TextSize', win, max(9, round(0.075 * u)));
++        for i = 1:numel(keys{s})
++            r = ratings{s}(i);
++            centred(win, upper(keys{s}{i}), xin + d*dx(r), cy + dy(r), black, round(0.075 * u));
++        end
++
++        % L / R box on the inner edge
++        bx = xin + d * boxh;
++        Screen('FillRect', win, black, [bx - boxh, cy - boxh, bx + boxh, cy + boxh]);
++        Screen('TextSize', win, max(9, round(0.065 * u)));
++        centred(win, cfg.pas_side_labels{s}, bx, cy, white, round(0.065 * u));
++    end
++
++    Screen('TextSize', win, max(9, round(0.07 * u)));
++    centred(win, cfg.pas_top_label,    cx, cy - 0.35*u, white);
++    centred(win, cfg.pas_bottom_label, cx, cy + 0.35*u, white);
++end
++
++
++function centred(win, str, x, y, color, sz)
++% Draw str centred on (x, y). A single 'L' (given with its size sz) is built
++% from two solid bars instead of font text, because it was read as a 'C'.
++    if nargin > 5 && strcmp(str, 'L')
++        h = 0.75 * sz;                  % capital height
++        w = 0.60 * h;
++        t = max(2, round(0.18 * h));    % stroke thickness
++        x0 = x - w/2;  y0 = y - h/2;
++        Screen('FillRect', win, color, [x0, y0, x0 + t, y0 + h]);       % upright
++        Screen('FillRect', win, color, [x0, y0 + h - t, x0 + w, y0 + h]);   % foot
++        return;
++    end
++    b = Screen('TextBounds', win, str);
++    Screen('DrawText', win, str, x - (b(3)-b(1))/2, y - (b(4)-b(2))/2, color);
++end
+diff --git a/run_experiment_session.m b/run_experiment_session.m
+index f8cb583..6d99923 100644
+--- a/run_experiment_session.m
++++ b/run_experiment_session.m
+@@ -329,6 +329,13 @@ try
+             face_report_correct = result.face_report.reported && strcmp(result.face_report.side, trial.face_side);
+             exclude_aware_leak = strcmpi(block.awareness, 'unaware') && ~result.is_catch && face_report_correct;
+ 
++            % perceptual awareness rating; side accuracy regardless of the rating
++            face_pas = NaN;  face_location_correct = NaN;
++            if isfield(result.face_report, 'pas')
++                face_pas = result.face_report.pas;
++                face_location_correct = strcmp(result.face_report.side, trial.face_side);
++            end
++
+             append_csv_row(trial_log_path, [{ ...
+                 participant_id, b, block.attention, block.awareness, block.emotion, t, ...
+                 dominant_eye, trial_eff_sep, trial_left_dy, trial_right_dy, ...
+@@ -342,7 +349,8 @@ try
+                 arrow_seq_to_csv_cells(trial.arrow_seq, MAX_RSVP_ITEMS), ...
+                 {trial_recalib_ct}, ...
+                 {result.et_gate.status, result.et_gate.wait_s, result.et_gate.offset_x_deg, ...
+-                 result.et_gate.offset_y_deg, result.et_gate.n_menu}]);
++                 result.et_gate.offset_y_deg, result.et_gate.n_menu}, ...
++                {face_pas, face_location_correct}]);
+ 
+             fprintf('  Trial %d/%d: targets=%d/%d, response=%s, correct=%d%s\n', ...
+                 t, n_trials, result.n_targets_actual, result.n_targets_requested, ...
+@@ -498,9 +506,13 @@ function log_trial_events(events_log_path, participant_id, block_num, trial_num,
+     end
+     rows{end+1} = {participant_id, block_num, trial_num, 'response', 1, '', response_value, result.response_abs_time_s};
+ 
+-    if result.face_report.reported
++    has_pas = isfield(result.face_report, 'pas');
++    if result.face_report.reported || has_pas
+         rows{end+1} = {participant_id, block_num, trial_num, 'face_report', 1, '', result.face_report.side, result.face_report.report_abs_time_s};
+     end
++    if has_pas
++        rows{end+1} = {participant_id, block_num, trial_num, 'face_pas', 1, '', result.face_report.pas, result.face_report.report_abs_time_s};
++    end
+ 
+     rows{end+1} = {participant_id, block_num, trial_num, 'iti_onset', 1, '', '', result.iti_onset_vbl};
+ 
+@@ -548,6 +560,8 @@ function write_main_log_headers(trial_log_path, probe_log_path, events_log_path,
+     trial_header{end+1} = 'recalib_count';
+     % eye-tracking central-fixation check (status 'off' when not tracking)
+     trial_header = [trial_header, {'et_gate_status','et_gate_wait_s','et_gate_offset_x_deg','et_gate_offset_y_deg','et_gate_menu_count'}];
++    % perceptual awareness scale (new columns, last)
++    trial_header = [trial_header, {'face_pas','face_location_correct'}];
+     append_csv_row(trial_log_path, trial_header);
+ 
+     probe_header = {'participant_id','block_num','trial_num', ...
+diff --git a/run_full_trial.m b/run_full_trial.m
+index 07a9fae..5f37fe2 100644
+--- a/run_full_trial.m
++++ b/run_full_trial.m
+@@ -29,8 +29,8 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
+ %       .iti_onset_vbl         (VBL time the post-response blank ITI began)
+ %       .is_catch              (logical; true if a black square replaced the face this trial)
+ %       .face_report           (struct from run_trial_stimulus_stream: .reported,
+-%                                 .side, .report_abs_time_s -- only meaningful
+-%                                 for unaware trials, see that function's docs)
++%                                 .side, .report_abs_time_s; after a forced face
++%                                 report also .pas, the 1-4 visibility rating)
+ %       .pause_requested       (logical; true if the pause key was pressed
+ %                                 anywhere during this trial's RSVP stream
+ %                                 or response window)
+@@ -111,12 +111,10 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
+     % --- forced face-location report ---
+     face_rt_prompt = NaN;
+     if ask_now
+-        [fr, fr_secs, face_rt_prompt] = ask_face_side(win, cfg, frameTex, [], frameDestRects, ppd);
+-        if strcmp(fr, 'none')
+-            stream_log.face_report = struct('reported', false, 'side', [], 'report_abs_time_s', fr_secs);
+-        else
+-            stream_log.face_report = struct('reported', true, 'side', fr, 'report_abs_time_s', fr_secs);
+-        end
++        [fr, pas, fr_secs, face_rt_prompt] = ask_face_pas(win, cfg, frameTex, frameDestRects, ppd);
++        % side is the forced choice (always filled); "reported" (face seen) comes from the rating
++        stream_log.face_report = struct('reported', pas >= cfg.pas_seen_min, 'side', fr, ...
++            'report_abs_time_s', fr_secs, 'pas', pas);
+     end
+ 
+         % --- inter-trial interval (blank frames, no face/mask) ---
+diff --git a/run_practice_session.m b/run_practice_session.m
+index 29422ca..c308c9d 100644
+--- a/run_practice_session.m
++++ b/run_practice_session.m
+@@ -81,6 +81,7 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
+         practice_header{end+1} = sprintf('arrow%d_color', i); %#ok<AGROW>
+         practice_header{end+1} = sprintf('arrow%d_orientation', i); %#ok<AGROW>
+     end
++    practice_header{end+1} = 'face_pas';   % 1-4, learning rows only (new column, last)
+     append_csv_row(log_path, practice_header);
+ 
+     % practice thought-probe log (one row per practice probe)
+@@ -137,6 +138,8 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
+         quest_thr.low, quest_thr.high, contrast_base, participant_id);
+ 
+     %% ================= PART 2: RSVP learning (single task) =================
++    ctx = show_face_pas_intro(win, cfg, frameTex, winRect, ctx, ppd);   % face response changes after QUEST
++
+     learn_conditions = struct('attention', {'low','low','high','high'}, ...
+                                'awareness', {'aware','unaware','aware','unaware'});
+ 
+@@ -381,6 +384,27 @@ function ctx = show_face_question_intro(win, cfg, frameTex, winRect, ctx, ppd)
+ end
+ 
+ 
++function ctx = show_face_pas_intro(win, cfg, frameTex, winRect, ctx, ppd)
++% Explains the one-key side + visibility response, shown after QUEST and
++% before the first RSVP learning block.
++    intro = {'NEW FACE QUESTION', '', ...
++        'From now on, answer with ONE key: which side the face was on AND how easy it was to see.', '', ...
++        'Left hand = face on the LEFT. Right hand = face on the RIGHT.', '', ...
++        'If unsure of the side, guess. Use all ratings.', '', ...
++        'The next screen shows the keys.', '', 'Press any key to continue.'};
++    ctx = pwait(win, cfg, ppd, winRect, frameTex, ctx, intro);
++    % show the response screen itself (any key = continue, C = recalibrate)
++    ctx = wait_key_or_calib(win, cfg, ppd, winRect, ctx, ...
++        @(c) show_pas_example(win, cfg, frameTex, c.frameDestRects));
++end
++
++
++function show_pas_example(win, cfg, frameTex, frameDestRects)
++    draw_face_pas_screen(win, cfg, frameTex, frameDestRects);
++    Screen('Flip', win);
++end
++
++
+ function [ctx, name] = wait_r_or_esc(win, cfg, ppd, winRect, frameTex, ctx, lines)
+ % Experimenter screen: ONLY R (name = 'r') or Escape (name = 'esc') ends it.
+ % Every other key (including C) is ignored, so a stray key press can no
+@@ -498,6 +522,13 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
+     q = QuestCreate(log10(cfg.quest_start_contrast), cfg.quest_prior_sd, cfg.quest_p_threshold, ...
+         cfg.quest_beta, cfg.quest_delta, cfg.quest_gamma, 0.01, 4);
+     q.normalizePdf = 1;
++    q_open = q;   % uncapped copy, used only to detect a threshold above 100% (see below)
++
++    % Contrast cannot exceed 100% (log10 = 0), so remove those impossible
++    % thresholds from the prior. Without this the estimate can climb far above
++    % 100%, and later successes do not lower the contrast on screen.
++    q.pdf(q.tGuess + q.x > 0) = 0;
++    q.pdf = q.pdf / sum(q.pdf);
+ 
+     if strcmpi(attn, 'low')
+         pool = cfg.low_load_target_counts;
+@@ -516,7 +547,11 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
+     while true
+         n = n + 1;
+ 
+-        t_log = QuestQuantile(q);
++        if n == 1
++            t_log = log10(cfg.quest_start_contrast);   % first trial at the initial contrast (100%)
++        else
++            t_log = QuestQuantile(q);
++        end
+         t_log = min(0, max(t_log, log10(cfg.quest_min_contrast)));   % 1% .. 100% contrast
+         alpha = 10 ^ t_log;
+ 
+@@ -546,6 +581,7 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
+         report  = ask_face_side(win, cfg, frameTex, winRect, ctx.frameDestRects, ppd);
+         success = strcmp(report, face_side);
+         q = QuestUpdate(q, t_log, double(success));
++        q_open = QuestUpdate(q_open, t_log, double(success));
+ 
+         contrasts(end+1) = alpha;            %#ok<AGROW>
+         successes(end+1) = double(success);  %#ok<AGROW>
+@@ -573,14 +609,16 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
+     end
+ 
+     t_est = QuestMean(q);
+-    if t_est >= 0
++    above_ceiling = QuestMean(q_open) >= 0;
++    if above_ceiling
+         warning('run_practice_session:questCeiling', ...
+-            'QUEST estimate is at or above 100%% contrast (%s load) - this participant may not reach the criterion even at full contrast.', attn);
++            'QUEST (%s load): performance points to a threshold at or above 100%% contrast. Do NOT treat this threshold as valid; check the setup and rerun.', attn);
+     end
+     thr_alpha = min(1, 10 ^ t_est);
+     fprintf('  QUEST (%s load): threshold = %.3f (log10 %.3f), SD = %.3f, %d trials\n', ...
+         attn, thr_alpha, t_est, QuestSd(q), n);
+-    qh = struct('contrast', contrasts, 'success', successes, 'log10_estimate', t_est, 'sd', QuestSd(q));
++    qh = struct('contrast', contrasts, 'success', successes, 'log10_estimate', t_est, 'sd', QuestSd(q), ...
++        'above_ceiling', above_ceiling);
+ end
+ 
+ 
+@@ -631,11 +669,15 @@ end
+ 
+ 
+ function log_practice_trial(log_path, participant_id, attempt, b, attn, awr, phase, t, trial, res, alpha, quest_report, quest_success, max_items)
++    pas = NaN;
++    if isfield(res.face_report, 'pas')
++        pas = res.face_report.pas;
++    end
+     append_csv_row(log_path, [{participant_id, attempt, b, attn, awr, phase, t, ...
+         res.n_targets_actual, res.response, res.rt_s, res.timed_out, res.correct, ...
+         trial.face_identity_id, trial.face_gender, trial.face_emotion, trial.face_side, alpha, ...
+         res.face_report.reported, res.face_report.side, quest_report, quest_success}, ...
+-        arrow_seq_to_csv_cells(trial.arrow_seq, max_items)]);
++        arrow_seq_to_csv_cells(trial.arrow_seq, max_items), {pas}]);
+ end
+ 
+ 
+diff --git a/show_main_instructions.m b/show_main_instructions.m
+index 8dd2b00..ace6023 100644
+--- a/show_main_instructions.m
++++ b/show_main_instructions.m
+@@ -18,9 +18,6 @@ function ctx = show_main_instructions(win, cfg, frameTex, winRect, ctx, ppd)
+     KbName('UnifyKeyNames');
+     backKey = KbName('BackSpace');
+ 
+-    leftLbl  = key_label(cfg.keys.face_report_keys.left);
+-    rightLbl = key_label(cfg.keys.face_report_keys.right);
+-    noneLbl  = key_label(cfg.keys.quest_none_key);
+     pauseLbl = key_label(cfg.keys.pause_key);
+     calibLbl = key_label(cfg.keys.calib_key);
+ 
+@@ -33,11 +30,11 @@ function ctx = show_main_instructions(win, cfg, frameTex, winRect, ctx, ppd)
+ 
+     pages{end+1} = { ...
+         'FACE QUESTION', '', ...
+-        'After you report the number of targets, you will always be asked: "Where was the face?"', '', ...
+-        sprintf('%s = LEFT', leftLbl), ...
+-        sprintf('%s = RIGHT', rightLbl), ...
+-        sprintf('%s = did NOT see a face', noneLbl), '', ...
+-        'If you did not see a face, do not guess.'};
++        'After you report the number of targets, answer with ONE key: which side the face was on AND how easy it was to see.', '', ...
++        'If unsure of the side, guess. Use all ratings.', '', ...
++        'The next screen shows the keys.'};
++
++    pages{end+1} = 'pas_screen';   % the graphic response screen itself
+ 
+     pages{end+1} = { ...
+         'THOUGHT QUESTIONS', '', ...
+@@ -55,11 +52,15 @@ function ctx = show_main_instructions(win, cfg, frameTex, winRect, ctx, ppd)
+     i = 1;
+     while i <= n_pages
+         lines = pages{i};
+-        if i < n_pages
++        if iscell(lines) && i < n_pages
+             lines = [lines, {'', 'Press any key to continue.'}];
+         end
+-        [ctx, ~, keyCode] = wait_key_or_calib(win, cfg, ppd, winRect, ctx, ...
+-            @(c) flip_probe_screen(win, cfg, frameTex, winRect, c.frameDestRects, ppd, lines));
++        if ischar(lines)
++            draw_fn = @(c) show_pas_example(win, cfg, frameTex, c.frameDestRects);
++        else
++            draw_fn = @(c) flip_probe_screen(win, cfg, frameTex, winRect, c.frameDestRects, ppd, lines);
++        end
++        [ctx, ~, keyCode] = wait_key_or_calib(win, cfg, ppd, winRect, ctx, draw_fn);
+ 
+         if keyCode(backKey)
+             i = max(1, i - 1);
+@@ -70,6 +71,12 @@ function ctx = show_main_instructions(win, cfg, frameTex, winRect, ctx, ppd)
+ end
+ 
+ 
++function show_pas_example(win, cfg, frameTex, frameDestRects)
++    draw_face_pas_screen(win, cfg, frameTex, frameDestRects);
++    Screen('Flip', win);
++end
++
++
+ function s = key_label(k)
+     if isnumeric(k)
+         k = KbName(k);

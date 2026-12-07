@@ -1,4 +1,4 @@
-function [answer, rt_s] = run_probe_emotionality(win, cfg, winRect, frameTex, frameDestRects, ppd)
+function [answer, rt_s, ev] = run_probe_emotionality(win, cfg, winRect, frameTex, frameDestRects, ppd)
 % RUN_PROBE_EMOTIONALITY  "Was the thought: (1) positive, (2) negative,
 % or (3) neutral?" Number keys 1-3. Asked after vividness, before temporality.
 %
@@ -18,10 +18,8 @@ function [answer, rt_s] = run_probe_emotionality(win, cfg, winRect, frameTex, fr
         lines{end+1} = sprintf('%d - %s', i, display_text.(options{i})); %#ok<AGROW>
     end
 
-    draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
-    Screen('Flip', win);
-
-    [key, rt_s] = collect_keypress_response({'1','2','3'}, win);
+    [key, rt_s, ev] = probe_question_io(win, cfg, winRect, frameTex, frameDestRects, ppd, lines, {'1','2','3'}, 'emotion');
     idx = str2double(key);
     answer = options{idx};
+    ev.order = strjoin(options, '|');   % randomised every time, so log what was shown
 end

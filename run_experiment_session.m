@@ -7,15 +7,17 @@
 % SESSION TYPES (typed at the first prompts):
 %   full      the whole sequence in one go, in this order:
 %               1. same/different colour task  (accuracy per colour type is shown at the end)
-%               2. eye dominance test          (the dominant eye is shown at the end)
+%               2. (eye dominance: NOT run in 'full' any more -- the dominant eye is typed in at the
+%                  start, from the hole-in-card test, and logged as method 'card_manual')
 %               3. QUEST                       (face-detection threshold; first contact with the RSVP task)
 %               4. RSVP practice               (learning blocks + thought-probe examples)
 %               5. main experiment
-%             In 'full' the dominant eye is taken from step 2 (it is not typed in).
-%   samediff  only step 1            eyedom    only step 2
+%   samediff  only step 1            eyedom    only the RT-based eye dominance test (step 2)
 %   practice  steps 3 + 4 only       main      step 5 only (needs the practice file)
-%   For 'practice' and 'main' the dominant eye is read from the saved eye
-%   dominance result if there is one (press Enter to accept), otherwise typed in.
+%   For 'full', 'practice' and 'main' the dominant eye is TYPED IN at the start (left/right).
+%   If an RT-based eye dominance result was saved earlier (eyedom session), pressing Enter
+%   accepts it (method 'eyedom_test_saved'); a typed entry is logged as 'card_manual'.
+%   'main' and 'full' require a display running at 240 +/- 2 Hz (see open_experiment_window).
 %
 % HOW TO RUN:
 %   1. Make sure ALL project .m files are in the same folder.
@@ -85,20 +87,24 @@ try
         mkdir(data_dir);
     end
 
-    % Dominant eye. 'full' measures it itself (eye dominance test) and
-    % 'eyedom' / 'samediff' do not need it. 'practice' / 'main' take it from the
-    % saved eye dominance result if there is one (Enter accepts it).
+    % Dominant eye: typed in for 'full' / 'practice' / 'main' (hole-in-card test; Enter accepts a
+    % saved RT-based result). 'eyedom' / 'samediff' do not need it.
     dominant_eye = '';
-    if ismember(session_type, {'practice','main'})
+    dominant_eye_method = '';   % 'card_manual' (typed, hole-in-card test) | 'eyedom_test_saved' (Enter = saved RT test)
+    if ismember(session_type, {'full','practice','main'})
         saved_eye = read_saved_dominant_eye(data_dir, participant_id);
         if isempty(saved_eye)
-            eye_prompt = 'Dominant eye (left/right): ';
+            eye_prompt = 'Dominant eye from the hole-in-card test (left/right): ';
         else
-            eye_prompt = sprintf('Dominant eye (left/right, Enter = %s from the eye dominance test): ', saved_eye);
+            eye_prompt = sprintf('Dominant eye (left/right, Enter = %s from the saved eye dominance test): ', saved_eye);
         end
-        dominant_eye_input = lower(strtrim(input(eye_prompt, 's')));
-        if isempty(dominant_eye_input)
+        typed_eye = lower(strtrim(input(eye_prompt, 's')));
+        if isempty(typed_eye)
             dominant_eye_input = saved_eye;   % '' if nothing was saved -> rejected just below
+            dominant_eye_method = 'eyedom_test_saved';
+        else
+            dominant_eye_input = typed_eye;
+            dominant_eye_method = 'card_manual';
         end
         if ~ismember(dominant_eye_input, {'left','right'})
             error('run_experiment_session:badInput', 'Must type left or right.');
@@ -129,14 +135,16 @@ try
 
     %% ---- PTB / display setup ----
     PsychDefaultSetup(2);
-    Screen('Preference', 'SkipSyncTests', 1); % TODO: set to 0 for real data collection on final hardware
+    Screen('Preference', 'SkipSyncTests', 0); % TODO: set to 0 for real data collection on final hardware
 
     cfg = config_experiment();
     cfg.eyetracking = config_eyetracking();
     if ~isempty(et_mode_input)
         cfg.eyetracking.mode = et_mode_input;
     end
-    [win, winRect, ppd, ifi] = open_experiment_window(cfg);
+    % main-task timing assumes 240 Hz: 'main' / 'full' stop here if the display is not at 240 +/- 2 Hz
+    [win, winRect, ppd, ifi] = open_experiment_window(cfg, ismember(session_type, {'main','full'}));
+    fprintf('Display: ifi = %.6f s (%.2f Hz). Dominant-eye method: %s\n', ifi, 1/ifi, dominant_eye_method);
     if ismember(session_type, {'full','practice','main'})
         et_init(win, winRect, cfg, ppd, participant_id, session_type, data_dir);
     end
@@ -174,19 +182,12 @@ try
         return;
     end
 
-    %% ---- 'full' session, stages 1-2: same/different task, then eye dominance ----
+    %% ---- 'full' session, stage 1: same/different task ----
+    % (the RT-based eye dominance test is skipped: the dominant eye was typed in above)
     if strcmp(session_type, 'full')
-        % stage 1: colour discrimination screen (accuracy per colour type is shown at its end)
+        % colour discrimination screen (accuracy per colour type is shown at its end)
         run_arrow_samediff_task(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, ...
             participant_id, data_dir, timestamp);
-        % stage 2: eye dominance (the dominant eye is shown at its end)
-        dominant_eye = run_eye_dominance_test(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx, ...
-            maskTextures, participant_id, data_dir, timestamp);
-        if isempty(dominant_eye)
-            error('run_experiment_session:noDominantEye', ...
-                ['The eye dominance test could not determine the dominant eye. ' ...
-                 'Run the eye dominance test again (session type eyedom), then start the practice session.']);
-        end
     end
 
     sides = get_eye_side_mapping(cfg, dominant_eye);
@@ -227,8 +228,9 @@ try
     fprintf('Face contrast for ALL trials: %.3f\n', cfg.face_contrast);
     % eye tracking: everything needed to interpret this EDF file on its own
     % (two short messages: the EyeLink host truncates messages longer than ~250 characters)
-    et_msg('SESSION_INFO participant=%s dominant_eye=%s mask_screen_half=%s face_screen_half=%s face_contrast=%.4f', ...
-        participant_id, dominant_eye, sides.dominant_screen_half, sides.nondominant_screen_half, cfg.face_contrast);
+    et_msg('SESSION_INFO participant=%s dominant_eye=%s eye_method=%s mask_screen_half=%s face_screen_half=%s face_contrast=%.4f ifi=%.6f refresh_hz=%.2f', ...
+        participant_id, dominant_eye, dominant_eye_method, sides.dominant_screen_half, sides.nondominant_screen_half, ...
+        cfg.face_contrast, ifi, 1/ifi);
     et_msg('SESSION_GEOMETRY viewing_cm=%.1f screen_cm=%.1fx%.1f frame_deg=%.2f face_deg=%.2fx%.2f face_ecc_deg=%.2f', ...
         cfg.viewing_distance_cm, cfg.screen_width_cm, cfg.screen_height_cm, cfg.fusion_frame_deg, ...
         cfg.face_width_deg, cfg.face_height_deg, cfg.face_eccentricity_deg);
@@ -255,7 +257,7 @@ try
     schedule = generate_block_schedule(cfg, participant_id);
     % keep the exact settings and trial schedule (incl. rng seed) of this session next to the data
     try
-        save(fullfile(data_dir, sprintf('p%s_main_config_schedule_%s.mat', participant_id, datestr(now, 'yyyymmdd_HHMM'))), 'cfg', 'schedule');
+        save(fullfile(data_dir, sprintf('p%s_main_config_schedule_%s.mat', participant_id, datestr(now, 'yyyymmdd_HHMM'))), 'cfg', 'schedule', 'dominant_eye', 'dominant_eye_method', 'ifi');
     catch save_err
         warning('Could not save the config/schedule file: %s', save_err.message);
     end
@@ -288,6 +290,7 @@ try
             @(c) flip_probe_screen(win, cfg, frameTex, winRect, c.frameDestRects, ppd, instruction_lines));
 
         n_trials = numel(block.trials);
+        block_paused = false(1, n_trials);   % trials after which the pause screen was used (for the probe log)
         for t = 1:n_trials
             trial = block.trials(t);
             ctx.trial_num = t;
@@ -296,6 +299,8 @@ try
             result = run_full_trial(win, cfg, ifi, ppd, trial, block.awareness, ctx.centers, ...
                 sides.dominant_screen_half, sides.nondominant_screen_half, ...
                 faceTextures, maskTextures, frameTex, ctx.frameDestRects);
+
+            block_paused(t) = logical(result.pause_requested);
 
             % geometry this trial was actually run with (a recalibration after
             % this trial must not change what is logged for it)
@@ -352,7 +357,8 @@ try
                 {trial_recalib_ct}, ...
                 {result.et_gate.status, result.et_gate.wait_s, result.et_gate.offset_x_deg, ...
                  result.et_gate.offset_y_deg, result.et_gate.n_menu}, ...
-                {face_pas, face_location_correct}]);
+                {face_pas, face_location_correct}, ...
+                {result.n_missed, result.n_late_frames}]);
 
             fprintf('  Trial %d/%d: targets=%d/%d, response=%s, correct=%d%s\n', ...
                 t, n_trials, result.n_targets_actual, result.n_targets_requested, ...
@@ -365,10 +371,18 @@ try
             probe_fired = ~isempty(probe_idx);
             if probe_fired
                 fprintf('  -- Probe %d of %d --\n', probe_idx, numel(block.probe_trials));
-                et_msg('PROBE_START block=%d trial=%d probe=%d', b, t, probe_idx);
+                % pre-probe window = the cfg.probe_window_trials trials up to and including this one
+                win_first = max(1, t - cfg.probe_window_trials + 1);
+                win_last  = t;
+                n_paused_win = sum(block_paused(win_first:win_last));
+                paused_in_window = double(n_paused_win > 0);
+                et_msg('PROBE_START block=%d trial=%d probe=%d attention=%s awareness=%s emotion=%s window=%d-%d paused=%d n_paused=%d', ...
+                    b, t, probe_idx, block.attention, block.awareness, block.emotion, win_first, win_last, paused_in_window, n_paused_win);
                 probe_result = run_probe_sequence(win, cfg, winRect, frameTex, ctx.frameDestRects, ppd, schedule.probe1_order);
+                et_msg('PROBE1_RESULT order=%s key=%s raw=%s label=%s', probe_result.probe1_order_shown, ...
+                    probe_result.probe1_key, probe_result.probe1_key_raw, probe_result.probe1_label);
                 et_msg('PROBE_END block=%d trial=%d probe=%d', b, t, probe_idx);
-                append_csv_row(probe_log_path, { ...
+                append_csv_row(probe_log_path, [{ ...
                     participant_id, b, t, ...
                     probe_result.probe1_label, probe_result.probe1_rt_s, ...
                     probe_result.probe2_label, probe_result.probe2_rt_s, ...
@@ -377,7 +391,13 @@ try
                     probe_result.emotionality, probe_result.emotionality_rt_s, ...
                     probe_result.temporality, probe_result.temporality_rt_s, ...
                     probe_result.current_concerns, probe_result.current_concerns_rt_s, ...
-                    probe_idx});
+                    probe_idx, ...
+                    block.attention, block.awareness, block.emotion, ...
+                    probe_result.probe1_order_shown, probe_result.probe1_key, probe_result.probe1_key_raw, ...
+                    probe_ev_value(probe_result, 'probe2', 'order'), probe_ev_value(probe_result, 'emotion', 'order'), ...
+                    win_first, win_last, paused_in_window, n_paused_win, ...
+                    probe_result.probe_on_vbl, probe_result.probe_off_vbl}, ...
+                    probe_event_cells(probe_result)]);
 
                 fprintf('  Probe1: %s\n', probe_result.probe1_label);
             end
@@ -562,13 +582,23 @@ function write_main_log_headers(trial_log_path, probe_log_path, events_log_path,
     trial_header = [trial_header, {'et_gate_status','et_gate_wait_s','et_gate_offset_x_deg','et_gate_offset_y_deg','et_gate_menu_count'}];
     % perceptual awareness scale (new columns, last)
     trial_header = [trial_header, {'face_pas','face_location_correct'}];
+    % stream timing check: flips PTB reported as missed deadlines, and VBL gaps > 1.5 x ifi (both should be 0)
+    trial_header = [trial_header, {'n_missed','n_late_frames'}];
     append_csv_row(trial_log_path, trial_header);
 
     probe_header = {'participant_id','block_num','trial_num', ...
         'probe1_label','probe1_rt_s','probe2_label','probe2_rt_s', ...
         'metaawareness','metaawareness_rt_s','vividness','vividness_rt_s','emotionality','emotionality_rt_s', ...
         'temporality','temporality_rt_s','current_concerns','current_concerns_rt_s', ...
-        'probe_index'};   % probe_index = 1st, 2nd, ... probe within the block (new column, last)
+        'probe_index', ...   % probe_index = 1st, 2nd, ... probe within the block (new column, last)
+        'block_attention','block_awareness','block_emotion', ...
+        'probe1_option_order','probe1_key','probe1_key_raw','probe2_option_order','emotion_option_order', ...   % options top to bottom, '|'-separated
+        'pre_probe_window_first_trial','pre_probe_window_last_trial', ...   % trials of this block in the pre-probe window
+        'paused_in_window','n_paused_in_window', ...                        % pause screen used after a trial inside that window
+        'probe_on_vbl','probe_off_vbl'};
+    for qn = probe_question_names()
+        probe_header = [probe_header, {[qn{1} '_on_vbl'], [qn{1} '_response_abs_s'], [qn{1} '_off_vbl']}]; %#ok<AGROW>
+    end
     append_csv_row(probe_log_path, probe_header);
 
     events_header = {'participant_id','block_num','trial_num','event_type', ...
@@ -576,4 +606,37 @@ function write_main_log_headers(trial_log_path, probe_log_path, events_log_path,
     append_csv_row(events_log_path, events_header);
 
     fprintf('Trial log: %s\nProbe log: %s\nEvents log: %s\n', trial_log_path, probe_log_path, events_log_path);
+end
+
+
+function names = probe_question_names()
+% fixed order of the probe questions for the per-question timestamp columns
+    names = {'probe1','probe2','meta','vivid','emotion','temporal','concerns'};
+end
+
+
+function cells = probe_event_cells(pr)
+% {on_vbl, response_abs_s, off_vbl} for every probe question, in probe_question_names order;
+% questions skipped by the branching logic are NaN (written as empty fields).
+    names = probe_question_names();
+    cells = cell(1, 3 * numel(names));
+    for i = 1:numel(names)
+        cells{3*i-2} = probe_ev_value(pr, names{i}, 'on_vbl');
+        cells{3*i-1} = probe_ev_value(pr, names{i}, 'resp_abs_s');
+        cells{3*i}   = probe_ev_value(pr, names{i}, 'off_vbl');
+    end
+end
+
+
+function v = probe_ev_value(pr, name, field)
+% one field of the event logged for probe question <name>; NaN (numeric fields) or ''
+% (text fields) if that question was not shown in this probe sequence
+    v = NaN;
+    if strcmp(field, 'order'), v = ''; end
+    for k = 1:numel(pr.events)
+        if strcmp(pr.events(k).name, name)
+            v = pr.events(k).(field);
+            return;
+        end
+    end
 end

@@ -56,7 +56,12 @@ function [side, pas, secs, rt_s] = ask_face_pas(win, cfg, frameTex, frameDestRec
                 idx = find(hit);
             end
         end
-        WaitSecs(0.001);
+        if isempty(idx)
+            % keep refreshing the same screen every frame while waiting (see display_keepalive.m)
+            draw_face_pas_screen(win, cfg, frameTex, frameDestRects);
+            Screen('Flip', win);
+            display_keepalive('mark');
+        end
     end
     side = sides{idx};
     pas  = ratings(idx);

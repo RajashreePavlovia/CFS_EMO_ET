@@ -1,5 +1,33 @@
 # CFS_emo - changes
 
+## Slow stream start fixed: keep the display flipping between trials
+- test_timing_idle.m showed the first ~2 s of every stream ran ~40% slow after a few seconds on a static screen WITHOUT flips; flipping every frame in between gives on-time streams.
+- The response prompt (collect_target_count_response), the face questions (ask_face_pas, ask_face_side) and the ITI loop now redraw and flip every frame while waiting (display_keepalive.m).
+- run_full_trial flips the fusion frames for cfg.display_warmup_s (1.0 s) before the trial if the display was idle > 0.5 s (after pause, probe, recalibration, block break, first trial). EDF messages WARMUP_ON / WARMUP_OFF.
+- test_timing_20_trials.m: trials 6, 11, 16 follow 6 s of static idle to check the warm-up; graded PASS/CHECK.
+
+## Timing, logging, eye dominance screen, practice contrast
+- EyeLink queue: no per-mask message; one MASK_SEQ message after the stream. TRIALID / TRIAL_VAR / IAREA messages paced 2 ms apart (et_trial_begin.m).
+- Timing: Screen('Flip') captures Missed; n_missed and n_late_frames per trial in the trials CSV (last columns). Priority raised for the stream only.
+  open_experiment_window(cfg, true) stops unless the display is 240 +/- 2 Hz (used for 'main' and 'full'); ifi is in SESSION_INFO and the saved config file.
+  New test_timing_20_trials.m: run it on the 240 Hz monitor before the first participant.
+- trial_start_vbl / face_onset are now the true first stream frame (= EDF STIM_ONSET).
+- config_eyetracking.m: refusion_drift_deg 0.15, refusion_recal_deg 0.5.
+- 'full' sessions take the dominant eye typed in (hole-in-card test) and skip the RT-based test; method logged as card_manual.
+- Eye dominance test: result screen shows mean RT (ms) per mask eye; experimenter enters the final dominant eye (L/R, Return to confirm); saved with the test's suggestion and method.
+- Practice learning faces use the main-task contrast (unaware_contrast_fraction x QUEST threshold).
+- Probe CSV: block condition, option orders shown, raw keys, pre-probe window, paused flag, ON/RESPONSE/OFF timestamps per question; same data as EDF messages.
+  New probe_question_io.m; collect_keypress_response.m and the probe functions return extra outputs.
+- Not run in MATLAB or on hardware.
+
+## QUEST face question is now 2AFC
+- "Did not see" option removed: LEFT / RIGHT only, participants guess if unsure.
+- cfg.quest_gamma 0.05 -> 0.5; cfg.keys.quest_none_key removed.
+- cfg.quest_min_trials 20 -> 40; early stop also needs cfg.quest_min_failures (6) errors.
+- Face side balanced in blocks of 8; emotions balanced within each side.
+- Warnings for non-convergence and left/right accuracy gap; settings, sides, emotions and reports saved in the QUEST .mat file.
+- Modified: ask_face_side.m, run_practice_session.m, config_experiment.m. Not run in MATLAB.
+
 ## Response screen: rating order and letter L
 - A / H = rating 4 (easy to see), S / J = 3, D / K = 2, F / L = 1 (hard to see).
 - The letter L is drawn from solid bars. Not run in MATLAB.

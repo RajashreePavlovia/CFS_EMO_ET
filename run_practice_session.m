@@ -13,8 +13,8 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
 %   contact with the RSVP task, the general instruction pages
 %   (show_instructions) and the face-question screen are shown at the start of
 %   QUEST block 1, and the EyeLink calibration is done there too. Each trial is
-%   RSVP counting plus a forced face-location report (Left / Right / did not
-%   see); QUEST adapts face contrast to find the 75%-correct threshold for each
+%   RSVP counting plus a forced face-location report (Left / Right, 2AFC;
+%   guess if unsure); QUEST adapts face contrast to find the 75%-correct threshold for each
 %   load level. The participant's single face contrast for the main task is the
 %   LOWER of the two thresholds (easy-unaware, hard-unaware). The QUEST result
 %   is saved to data\p<ID>_quest.mat as soon as this part finishes (and is
@@ -24,8 +24,8 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
 %   (low-aware, low-unaware, high-aware, high-unaware), order randomized
 %   per participant. Faces and CFS masks appear exactly as they will in
 %   the main task, and after every count response the participant also
-%   answers the face question ("Where was the face?", Left / Right / did
-%   not see), as in the main task. Each block also contains
+%   answers the face question (side + visibility rating in one key,
+%   ask_face_pas.m), as in the main task. Each block also contains
 %   cfg.practice_probes_per_block (default 3) thought-probe sequences at
 %   random trials, so the options become familiar. Counting accuracy over the last
 %   cfg.practice_criterion_last_n trials of each load level (pooled across
@@ -161,6 +161,8 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
         n_p1_blocks = numel(order);
 
         fprintf('\n=== PRACTICE part 2 (RSVP learning), attempt %d: %d block(s) ===\n', phase1_attempt, n_p1_blocks);
+        fprintf('    Learning-face contrast = %.3f (= %.2f x QUEST threshold %.3f, same as the main task)\n', ...
+            cfg.unaware_contrast_fraction * contrast_base, cfg.unaware_contrast_fraction, contrast_base);
         if phase1_attempt > 1
             if passed_easy
                 fprintf('    Easy load already learned -- only HARD load blocks are repeated.\n');
@@ -188,7 +190,9 @@ function run_practice_session(win, winRect, cfg, ifi, ppd, frameTex, frameSizePx
 
             trials = build_learning_trials(cfg, attn, awr, identities, cfg.practice_trials_per_block);
             cfg_l = cfg;
-            cfg_l.face_contrast = cfg.practice_learning_contrast;
+            % learning faces use the SAME contrast as the main task: unaware_contrast_fraction (0.5)
+            % x the participant's QUEST threshold (75% correct) -- contrast_base, found in part 1
+            cfg_l.face_contrast = cfg.unaware_contrast_fraction * contrast_base;
             cfg_l.forced_face_report_mode = 'all';   % face question after every count response (run_full_trial)
             hits = zeros(1, numel(trials));
             probe_trials = choose_practice_probe_trials(numel(trials), cfg.practice_probes_per_block);
@@ -377,9 +381,8 @@ function ctx = show_face_question_intro(win, cfg, frameTex, winRect, ctx, ppd)
         'A face may appear beside the arrows. Sometimes flickering patterns hide it.', '', ...
         'After you report the number of targets, you will be asked: "Where was the face?"', '', ...
         sprintf('%s = LEFT', key_label_local(cfg.keys.face_report_keys.left)), ...
-        sprintf('%s = RIGHT', key_label_local(cfg.keys.face_report_keys.right)), ...
-        sprintf('%s = did NOT see a face', key_label_local(cfg.keys.quest_none_key)), '', ...
-        'If you did not see a face, do not guess.', '', 'Press any key to continue.'};
+        sprintf('%s = RIGHT', key_label_local(cfg.keys.face_report_keys.right)), '', ...
+        'If you did not see a face, make your best guess.', '', 'Press any key to continue.'};
     ctx = pwait(win, cfg, ppd, winRect, frameTex, ctx, intro);
 end
 
@@ -508,20 +511,21 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
 
     leftLbl  = key_label_local(cfg.keys.face_report_keys.left);
     rightLbl = key_label_local(cfg.keys.face_report_keys.right);
-    noneLbl  = key_label_local(cfg.keys.quest_none_key);
 
     intro = {'FACE QUESTION', '', 'Count the arrows, then answer the face question.', '', ...
         'The face may be very faint or hidden by the flickering patterns.', ...
         'After each trial you will be asked where the face was:', ...
         sprintf('%s = face on the LEFT', leftLbl), ...
         sprintf('%s = face on the RIGHT', rightLbl), ...
-        sprintf('%s = I did NOT see a face', noneLbl), ...
-        '', 'Answer honestly. If you did not see a face, do not guess.', '', 'Press any key to begin.'};
+        '', 'You must choose one. If you did not see a face, make your best guess.', '', 'Press any key to begin.'};
     ctx = pwait(win, cfg, ppd, winRect, frameTex, ctx, intro);
 
     q = QuestCreate(log10(cfg.quest_start_contrast), cfg.quest_prior_sd, cfg.quest_p_threshold, ...
         cfg.quest_beta, cfg.quest_delta, cfg.quest_gamma, 0.01, 4);
     q.normalizePdf = 1;
+    fprintf('  QUEST settings (%s load): pThreshold=%.2f beta=%.2f delta=%.3f gamma=%.2f priorSD=%.2f trials=%d-%d\n', ...
+        attn, cfg.quest_p_threshold, cfg.quest_beta, cfg.quest_delta, cfg.quest_gamma, ...
+        cfg.quest_prior_sd, cfg.quest_min_trials, cfg.quest_max_trials);
     q_open = q;   % uncapped copy, used only to detect a threshold above 100% (see below)
 
     % Contrast cannot exceed 100% (log10 = 0), so remove those impossible
@@ -540,6 +544,10 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
     id_queue = [];
     last_mask_id = [];
     face_sides = {};
+    side_queue = {};
+    emo_queue = struct('left', {{}}, 'right', {{}});   % emotions still to use, per face side
+    emotions = {};
+    reports = {};
     contrasts = [];
     successes = [];
     n = 0;
@@ -561,9 +569,20 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
         identity = identities(id_queue(1));
         id_queue(1) = [];
 
-        face_side = pick_face_side(face_sides);
+        if isempty(side_queue)
+            side_queue = make_side_block(cfg.quest_side_block, face_sides);
+        end
+        face_side = side_queue{1};
+        side_queue(1) = [];
         face_sides{end+1} = face_side; %#ok<AGROW>
-        emotion = cfg.emotion_levels{randi(numel(cfg.emotion_levels))};
+        % balanced emotions: each side uses every emotion once, in random
+        % order, before any emotion repeats on that side
+        if isempty(emo_queue.(face_side))
+            emo_queue.(face_side) = cfg.emotion_levels(randperm(numel(cfg.emotion_levels)));
+        end
+        emotion = emo_queue.(face_side){1};
+        emo_queue.(face_side)(1) = [];
+        emotions{end+1} = emotion; %#ok<AGROW>
         n_targets = pool(randi(numel(pool)));
 
         [trial, last_mask_id] = make_practice_trial(cfg, attn, 'unaware', identity, face_side, ...
@@ -585,12 +604,15 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
 
         contrasts(end+1) = alpha;            %#ok<AGROW>
         successes(end+1) = double(success);  %#ok<AGROW>
+        reports{end+1} = report;             %#ok<AGROW>
         log_practice_trial(log_path, participant_id, attempt, b, attn, 'unaware', 'quest', n, ...
             trial, res, alpha, report, double(success), MAX_RSVP_ITEMS);
         fprintf('  QUEST %d: contrast=%.3f, face=%s, report=%s, success=%d\n', ...
             n, alpha, face_side, report, success);
 
-        done = n >= cfg.quest_max_trials || (n >= cfg.quest_min_trials && QuestSd(q) <= cfg.quest_sd_stop);
+        converged = n >= cfg.quest_min_trials && QuestSd(q) <= cfg.quest_sd_stop && ...
+            sum(successes == 0) >= cfg.quest_min_failures;
+        done = converged || n >= cfg.quest_max_trials;
 
         % C pressed during this trial (or its face report): recalibrate now,
         % after everything for this trial is recorded and before the next one.
@@ -617,23 +639,58 @@ function [thr_alpha, qh, ctx] = run_quest_phase(win, cfg, ifi, ppd, attn, sides,
     thr_alpha = min(1, 10 ^ t_est);
     fprintf('  QUEST (%s load): threshold = %.3f (log10 %.3f), SD = %.3f, %d trials\n', ...
         attn, thr_alpha, t_est, QuestSd(q), n);
+    if ~converged
+        warning('run_practice_session:questNotConverged', ...
+            'QUEST (%s load) hit the %d-trial maximum without meeting the stop rule (SD %.3f, %d non-correct trials). Check this threshold before using it.', ...
+            attn, n, QuestSd(q), sum(successes == 0));
+    end
+
+    % left/right check: a large gap suggests misalignment or a response bias
+    is_left  = strcmp(face_sides, 'left');
+    acc_left  = mean(successes(is_left));
+    acc_right = mean(successes(~is_left));
+    fprintf('    correct: face LEFT %.0f%% (n=%d), face RIGHT %.0f%% (n=%d)\n', ...
+        100*acc_left, sum(is_left), 100*acc_right, sum(~is_left));
+    fprintf('    reports: left %d, right %d\n', ...
+        sum(strcmp(reports, 'left')), sum(strcmp(reports, 'right')));
+    for k = 1:numel(cfg.emotion_levels)
+        is_emo = strcmp(emotions, cfg.emotion_levels{k});
+        fprintf('    %s faces: n=%d, correct %.0f%%\n', cfg.emotion_levels{k}, sum(is_emo), 100*mean(successes(is_emo)));
+    end
+    side_bias = abs(acc_left - acc_right) > cfg.quest_side_gap_warn;
+    if side_bias
+        warning('run_practice_session:questSideBias', ...
+            'QUEST (%s load): left/right accuracy differ by %.0f points. Check fusion alignment and response bias.', ...
+            attn, 100*abs(acc_left - acc_right));
+    end
     qh = struct('contrast', contrasts, 'success', successes, 'log10_estimate', t_est, 'sd', QuestSd(q), ...
-        'above_ceiling', above_ceiling);
+        'above_ceiling', above_ceiling, 'converged', converged, 'side_bias', side_bias, ...
+        'face_side', {face_sides}, 'emotion', {emotions}, 'report', {reports}, 'acc_left', acc_left, 'acc_right', acc_right, ...
+        'settings', struct('prior_sd', cfg.quest_prior_sd, 'p_threshold', cfg.quest_p_threshold, ...
+            'beta', cfg.quest_beta, 'delta', cfg.quest_delta, 'gamma', cfg.quest_gamma, ...
+            'min_trials', cfg.quest_min_trials, 'max_trials', cfg.quest_max_trials, ...
+            'sd_stop', cfg.quest_sd_stop, 'min_failures', cfg.quest_min_failures));
 end
 
 
-function s = pick_face_side(hist)
-% Random left/right, but never more than 3 in a row.
-    opts = {'left', 'right'};
-    n = numel(hist);
-    if n >= 3 && strcmp(hist{n}, hist{n-1}) && strcmp(hist{n}, hist{n-2})
-        if strcmp(hist{n}, 'left')
-            s = 'right';
-        else
-            s = 'left';
+function block = make_side_block(k, hist)
+% k face sides, half left and half right, shuffled; never more than 3 in a
+% row, including across the boundary with the previous trials (hist).
+    base = [repmat({'left'}, 1, k/2), repmat({'right'}, 1, k/2)];
+    tail = hist(max(1, end-2):end);
+    while true
+        block = base(randperm(k));
+        is_left = strcmp([tail, block], 'left');
+        ok = true;
+        for i = 4:numel(is_left)
+            if all(is_left(i-3:i) == is_left(i))
+                ok = false;
+                break;
+            end
         end
-    else
-        s = opts{randi(2)};
+        if ok
+            return;
+        end
     end
 end
 

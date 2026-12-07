@@ -28,15 +28,7 @@ function [response, rt_s, timed_out, response_abs_time_s, face_report] = collect
     rightKey = KbName(cfg.keys.face_report_keys.right);
     pauseKey = KbName(cfg.keys.pause_key);
     calibKey = KbName(cfg.keys.calib_key);
-    Screen('DrawTexture', win, frameTex, [], frameDestRects.left, 0, 0);
-    Screen('DrawTexture', win, frameTex, [], frameDestRects.right, 0, 0);
-    Screen('TextSize', win, 14);
-
-    % prompt centred in BOTH eyes' frames
-    for eye = {'left', 'right'}
-        DrawFormattedText(win, 'How many targets? (1-5)', 'center', 'center', [0 0 0], ...
-            [], [], [], [], [], frameDestRects.(eye{1}));
-    end
+    draw_count_prompt(win, frameTex, frameDestRects);
     prompt_vbl = Screen('Flip', win);
     et_msg('COUNT_PROMPT_ON vbl=%.6f', prompt_vbl);
 
@@ -94,7 +86,24 @@ function [response, rt_s, timed_out, response_abs_time_s, face_report] = collect
                 return;
             end
         end
+        % keep refreshing the same prompt every frame while waiting (a static screen with no
+        % flips makes the next stream start slowly: see display_keepalive.m)
+        draw_count_prompt(win, frameTex, frameDestRects);
+        Screen('Flip', win);
+        display_keepalive('mark');
     end
 
     timed_out = true; % no valid key pressed within the time limit
+end
+
+
+function draw_count_prompt(win, frameTex, frameDestRects)
+% the count prompt, centred in BOTH eyes' frames
+    Screen('DrawTexture', win, frameTex, [], frameDestRects.left, 0, 0);
+    Screen('DrawTexture', win, frameTex, [], frameDestRects.right, 0, 0);
+    Screen('TextSize', win, 14);
+    for eye = {'left', 'right'}
+        DrawFormattedText(win, 'How many targets? (1-5)', 'center', 'center', [0 0 0], ...
+            [], [], [], [], [], frameDestRects.(eye{1}));
+    end
 end

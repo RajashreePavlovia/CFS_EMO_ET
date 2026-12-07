@@ -34,17 +34,19 @@ function gate = et_trial_begin(win, cfg, ppd, trial, awareness, frame_centers, f
     vc = geom.vc;
 
     label = sprintf('%s_b%02d_t%02d', C.session, C.block, C.trial);
-    et_msg('TRIALID %s', label);
-    et_msg('!V TRIAL_VAR session %s', C.session);
-    et_msg('!V TRIAL_VAR block %d', C.block);
-    et_msg('!V TRIAL_VAR trial %d', C.trial);
-    et_msg('!V TRIAL_VAR attention %s', C.attention);
-    et_msg('!V TRIAL_VAR awareness %s', awareness);
-    et_msg('!V TRIAL_VAR emotion %s', C.emotion);
-    et_msg('!V TRIAL_VAR face_side %s', trial.face_side);
-    et_msg('!V TRIAL_VAR face_id %s%s', trial.face_gender, trial.face_identity_id);
-    et_msg('!V TRIAL_VAR n_targets %d', trial.n_targets);
-    et_msg('!V TRIAL_VAR is_catch %d', double(isfield(trial, 'is_catch') && trial.is_catch));
+    % paced: a 2 ms pause after every message (TRIALID, TRIAL_VARs and, in
+    % write_interest_areas, the IAREAs), so the burst never fills the link queue
+    paced_msg('TRIALID %s', label);
+    paced_msg('!V TRIAL_VAR session %s', C.session);
+    paced_msg('!V TRIAL_VAR block %d', C.block);
+    paced_msg('!V TRIAL_VAR trial %d', C.trial);
+    paced_msg('!V TRIAL_VAR attention %s', C.attention);
+    paced_msg('!V TRIAL_VAR awareness %s', awareness);
+    paced_msg('!V TRIAL_VAR emotion %s', C.emotion);
+    paced_msg('!V TRIAL_VAR face_side %s', trial.face_side);
+    paced_msg('!V TRIAL_VAR face_id %s%s', trial.face_gender, trial.face_identity_id);
+    paced_msg('!V TRIAL_VAR n_targets %d', trial.n_targets);
+    paced_msg('!V TRIAL_VAR is_catch %d', double(isfield(trial, 'is_catch') && trial.is_catch));
 
     write_interest_areas(cfg, geom, trial.face_side);
 
@@ -223,6 +225,12 @@ function write_interest_areas(cfg, geom, face_side)
 end
 
 
+function paced_msg(fmt, varargin)
+    et_msg(fmt, varargin{:});
+    WaitSecs(0.002);
+end
+
+
 function ia_msg(id, x1, y1, x2, y2, name)
-    et_msg('!V IAREA RECTANGLE %d %d %d %d %d %s', id, round(x1), round(y1), round(x2), round(y2), name);
+    paced_msg('!V IAREA RECTANGLE %d %d %d %d %d %s', id, round(x1), round(y1), round(x2), round(y2), name);
 end

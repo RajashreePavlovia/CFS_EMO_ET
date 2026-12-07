@@ -6,10 +6,10 @@ function [report, secs, rt_s] = ask_face_side(win, cfg, frameTex, winRect, frame
 % Shows "Where was the face?" in the dominant-eye frame and waits for:
 %     face_report_keys.left  -> report = 'left'
 %     face_report_keys.right -> report = 'right'
-%     cfg.keys.quest_none_key -> report = 'none'   (did not see a face)
+% A choice is required: if no face was seen, the participant guesses.
 %
 % OUTPUTS
-%   report - 'left' | 'right' | 'none'
+%   report - 'left' | 'right'
 %   secs   - GetSecs timestamp of the key press
 %   rt_s   - reaction time from the onset (Flip) of the report screen
 %
@@ -20,14 +20,12 @@ function [report, secs, rt_s] = ask_face_side(win, cfg, frameTex, winRect, frame
     escKey   = KbName('ESCAPE');
     leftKey  = KbName(cfg.keys.face_report_keys.left);
     rightKey = KbName(cfg.keys.face_report_keys.right);
-    noneKey  = KbName(cfg.keys.quest_none_key);
     pauseKey = KbName(cfg.keys.pause_key);
     calibKey = KbName(cfg.keys.calib_key);
 
-    lines = {'Where was the face?', '', ...
+    lines = {'Where was the face?', 'If unsure, guess.', '', ...
         sprintf('%s = LEFT', key_label(cfg.keys.face_report_keys.left)), ...
-        sprintf('%s = RIGHT', key_label(cfg.keys.face_report_keys.right)), ...
-        sprintf('%s = did NOT see a face', key_label(cfg.keys.quest_none_key))};
+        sprintf('%s = RIGHT', key_label(cfg.keys.face_report_keys.right))};
     draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
     onset = Screen('Flip', win);
     et_msg('FACE_QUESTION_ON vbl=%.6f', onset);
@@ -52,12 +50,12 @@ function [report, secs, rt_s] = ask_face_side(win, cfg, frameTex, winRect, frame
             elseif keyCode(rightKey)
                 report = 'right';
                 break;
-            elseif keyCode(noneKey)
-                report = 'none';
-                break;
             end
         end
-        WaitSecs(0.001);
+        % keep refreshing the same screen every frame while waiting (see display_keepalive.m)
+        draw_probe_screen(win, cfg, frameTex, winRect, frameDestRects, ppd, lines);
+        Screen('Flip', win);
+        display_keepalive('mark');
     end
     rt_s = secs - onset;
     et_msg('FACE_RESPONSE %s key_time=%.6f', report, secs);

@@ -24,7 +24,13 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
 %       .mask_event_log        (per-mask-frame onset log, from run_trial_stimulus_stream;
 %                                 empty struct array for aware trials)
 %       .fixation_onset_vbl    (VBL time the fixation cross first appeared)
-%       .trial_start_vbl       (VBL time fixation ended / RSVP+face(+mask) began)
+%       .trial_start_vbl       (VBL time of the FIRST frame of the RSVP+face(+mask) stream =
+%                                 stimulus onset; identical to the EDF STIM_ONSET time)
+%       .fixation_end_vbl      (VBL of the extra end-of-fixation flip, one frame BEFORE
+%                                 trial_start_vbl; kept for reference only)
+%       .n_stream_frames       (frames flipped in the stream)
+%       .n_missed              (stream flips that PTB reported as missed deadlines; should be 0)
+%       .n_late_frames         (stream frame gaps > 1.5 x ifi, from the VBL timestamps)
 %       .trial_rsvp_end_vbl    (VBL time RSVP stream ended)
 %       .iti_onset_vbl         (VBL time the post-response blank ITI began)
 %       .is_catch              (logical; true if a black square replaced the face this trial)
@@ -50,6 +56,25 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
     % --- eye tracking: label the trial, start recording, central-fixation check ---
     % (does nothing unless cfg.eyetracking.mode is 'dummy' or 'live')
     et_gate = et_trial_begin(win, cfg, ppd, trial, awareness, frame_centers, frameTex, frameDestRects);
+
+    % --- display warm-up after a long period without flips (pause screen, probe, recalibration,
+    % block break, first trial ...). Back-to-back trials never need it: the response prompt
+    % and the ITI keep flipping. Fusion frames only; cfg.display_warmup_s = 0 switches it off.
+    warm_s = 1.0;
+    if isfield(cfg, 'display_warmup_s') && ~isempty(cfg.display_warmup_s)
+        warm_s = cfg.display_warmup_s;
+    end
+    if warm_s > 0 && display_keepalive('age') > 0.5
+        et_msg('WARMUP_ON');
+        warm_end = GetSecs + warm_s;
+        while GetSecs < warm_end
+            Screen('DrawTexture', win, frameTex, [], frameDestRects.left, 0, 0);
+            Screen('DrawTexture', win, frameTex, [], frameDestRects.right, 0, 0);
+            Screen('Flip', win);
+        end
+        display_keepalive('mark');
+        et_msg('WARMUP_OFF');
+    end
 
     % --- pre-trial fixation cross (cfg.pretrial_fixation_s, default 200 ms) ---
     pre_fix_s = 0;
@@ -82,17 +107,19 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
     end
 
     n_fix_frames = round(cfg.pretrial_fixation_s / ifi);
-    trial_start_vbl = Screen('Flip', win, fixation_onset_vbl + (n_fix_frames - 0.5) * ifi);
+    fixation_end_vbl = Screen('Flip', win, fixation_onset_vbl + (n_fix_frames - 0.5) * ifi);
     % NOTE: this flip still shows the same fixation content (nothing new
     % drawn since the last Flip call) -- it exists purely to mark the
     % precise end-of-fixation timestamp that the RSVP stream continues
     % from. This matches the frame-counting pattern used elsewhere.
-    % trial_start_vbl also marks the face's onset, since the face begins
-    % simultaneously with the RSVP stream (not during fixation).
+    % This flip is one frame BEFORE the first stream frame, so it is NOT the
+    % stimulus onset: the true onset (face + arrows + mask) is returned by the
+    % stream function as first_stream_vbl and is what trial_start_vbl holds.
 
     % --- RSVP + face + mask stream ---
     stream_log = run_trial_stimulus_stream(win, cfg, ifi, ppd, trial, awareness, frame_centers, ...
-        dominant_side, nondominant_side, faceTextures, maskTextures, frameTex, frameDestRects, trial_start_vbl);
+        dominant_side, nondominant_side, faceTextures, maskTextures, frameTex, frameDestRects, fixation_end_vbl);
+    trial_start_vbl = stream_log.first_stream_vbl;   % true first stream frame (= EDF STIM_ONSET)
     et_msg('STREAM_END vbl=%.6f', stream_log.trial_end_vbl);
 
         % --- forced face report? (set by cfg.forced_face_report_mode) ---
@@ -155,7 +182,12 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
                 end
             end
         end
-        WaitSecs(0.001);
+        % keep refreshing the unchanged blank screen: seconds on a static screen with NO flips
+        % make the next stream start slowly (see display_keepalive.m / test_timing_idle.m)
+        Screen('DrawTexture', win, frameTex, [], frameDestRects.left, 0, 0);
+        Screen('DrawTexture', win, frameTex, [], frameDestRects.right, 0, 0);
+        Screen('Flip', win);
+        display_keepalive('mark');
     end
 
     et_trial_end();   % stop EyeLink recording (no-op when eye tracking is off)
@@ -175,6 +207,11 @@ function trial_result = run_full_trial(win, cfg, ifi, ppd, trial, awareness, fra
     trial_result.pretrial_fixation_onset_vbl = pre_fix_vbl;
     trial_result.fixation_onset_vbl = fixation_onset_vbl;
     trial_result.trial_start_vbl = trial_start_vbl;
+    trial_result.fixation_end_vbl = fixation_end_vbl;
+    trial_result.n_stream_frames = stream_log.n_frames;
+    trial_result.n_missed = stream_log.n_missed;
+    trial_result.n_late_frames = stream_log.n_late_frames;
+    trial_result.stream_vbl_all = stream_log.vbl_all;   % every stream frame's VBL (timing diagnostics)
     trial_result.trial_rsvp_end_vbl = stream_log.trial_end_vbl;
     trial_result.iti_onset_vbl = iti_onset_vbl;
     trial_result.is_catch = isfield(trial, 'is_catch') && trial.is_catch;
