@@ -25,8 +25,9 @@ E.cal_target_rgb = [255 255 255];
 E.cal_inner_rgb  = [0 0 0];
 % after EVERY fusion calibration: if the frames moved (in either eye) since the last EyeLink calibration/drift
 % correction, the eye calibration no longer matches what the participant fixates.
-E.refusion_drift_deg = 0.15;   % moved >= this: EyeLink drift correction (target at the centre of both frames)
-E.refusion_recal_deg = 0.5;    % moved >= this: full EyeLink calibration + validation
+E.refusion_drift_deg = 0.02;   % moved >= this: EyeLink drift correction (0.02 deg = about 1 px)
+E.refusion_recal_deg = 0.02;   % moved >= this: full EyeLink calibration + validation. 0.02 deg (about 1 px) = RECALIBRATE EVERY TIME THE FRAMES MOVE.
+                               % (use 0.5 to recalibrate only after bigger moves, and drift-correct small ones)
 % per-trial central-fixation check ("gate"): the trial starts only when gaze
 % has stayed inside the window for gate_hold_s
 % true = ALSO run EyeLink's own drift correction before every trial (the target appears in both frames and the

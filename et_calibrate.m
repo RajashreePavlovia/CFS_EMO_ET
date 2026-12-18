@@ -24,6 +24,7 @@ function et_calibrate(win, cfg, ppd, winRect, ctx, frameTex)
     if strcmp(S.mode, 'dummy')
         fprintf('Eye tracking (dummy): EyeLink calibration would run here.\n');
         et_state('set', struct('calibrated', true, 'cal_ref_centers', ctx.centers, 'last_cal_block', ctx.block_num));
+        et_next_epoch('calibration');
         return;
     end
 
@@ -32,5 +33,6 @@ function et_calibrate(win, cfg, ppd, winRect, ctx, frameTex)
     EyelinkDoTrackerSetup(S.el);
     Eyelink('Message', sprintf('CALIBRATION_DONE block=%d', ctx.block_num));
     et_state('set', struct('calibrated', true, 'cal_ref_centers', ctx.centers, 'last_cal_block', ctx.block_num));
+    et_next_epoch('calibration');
     KbReleaseWait;
 end

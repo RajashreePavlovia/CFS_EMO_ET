@@ -10,14 +10,18 @@ function et_init(win, winRect, cfg, ppd, participant_id, session_type, data_dir)
 %           et_make_geom), and opens the EDF file on the host.
 % 'dummy' : no tracker; gaze = mouse, messages go to a text file.
 %
-% EDF file name (host allows max 8 characters): <session letter><id 3 digits><HHMM>,
-% e.g. participant 12, main session, started 14:17 -> m0121417.
+% EDF file name ON THE HOST (max 8 characters, must be unique per session or the host overwrites it):
+% <session letter><id 3 digits><HHMM>, e.g. participant 12, main session, 14:17 -> m0121417.
+% The copy saved in the data folder is named <participant id>_<session>_<yyyymmdd_HHMM>.edf (see et_shutdown).
 
     E = cfg.eyetracking;
     S = struct();
     S.mode = lower(E.mode);
     S.data_dir = data_dir;
     S.calibrated = false;
+    S.participant_id = participant_id;                 % used to name the EDF copy saved in the data folder
+    S.session_type = session_type;
+    S.start_stamp = datestr(now, 'yyyymmdd_HHMM');
 
     if strcmp(S.mode, 'off')
         et_state('set', S);
@@ -95,7 +99,11 @@ function et_init(win, winRect, cfg, ppd, participant_id, session_type, data_dir)
 
     % virtual single-eye screen: one display half, at the optical viewing distance
     Wv = W / 2;
-    half_w_mm = 10 * cfg.screen_width_cm / 2;      % physical width of ONE half of the screen
+    % The EDF shows GAZE_COORDS 0 0 1919 1079: the Psychtoolbox calibration set-up resets the host's pixel
+    % coordinates to the FULL window (1920 px) whatever is sent above. The physical size must therefore be the
+    % FULL screen width too (it was one half = 272 mm, which made the host compute 116 px/deg instead of 57.9
+    % and halved every degree-based quantity: saccade amplitude, velocity, saccade-detection thresholds).
+    half_w_mm = 10 * cfg.screen_width_cm;           % physical width of the FULL screen (the phys box below is +-half_w_mm/2)
     half_h_mm = 10 * cfg.screen_height_cm;
     % NOTE: the Eyelink() mex only accepts WHOLE numbers as extra arguments (a fractional one such as
     % ppd = 57.91 gives "Supplied value was either fractional or outside of allowed range"), so every

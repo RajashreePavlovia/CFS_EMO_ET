@@ -17,7 +17,20 @@ function et_shutdown()
             % kind of set-up: it saves <name>.edf into the CURRENT folder; we then move it to data\
             status = Eyelink('ReceiveFile');
             src = fullfile(pwd, [S.edf_name '.edf']);
-            dst = fullfile(S.data_dir, [S.edf_name '.edf']);
+            % local copy is named after the participant ID typed at the start (the host name is limited to
+            % 8 characters and is only a temporary name): <id>_<session>_<yyyymmdd_HHMM>.edf
+            pid = 'participant';
+            if isfield(S, 'participant_id') && ~isempty(S.participant_id)
+                pid = regexprep(char(S.participant_id), '[^A-Za-z0-9_-]', '_');
+            end
+            sess = 'session'; if isfield(S, 'session_type') && ~isempty(S.session_type), sess = S.session_type; end
+            stamp = ''; if isfield(S, 'start_stamp'), stamp = S.start_stamp; end
+            dst = fullfile(S.data_dir, sprintf('%s_%s_%s.edf', pid, sess, stamp));
+            k = 1;
+            while isfile(dst) && ~strcmp(src, dst)   % never overwrite an existing EDF
+                k = k + 1;
+                dst = fullfile(S.data_dir, sprintf('%s_%s_%s_%d.edf', pid, sess, stamp, k));
+            end
             if status > 0 && isfile(src)
                 if ~strcmp(src, dst), movefile(src, dst); end
                 fprintf('  saved to %s (%d bytes)\n', dst, status);

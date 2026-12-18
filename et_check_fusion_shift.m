@@ -49,5 +49,6 @@ function et_check_fusion_shift(win, cfg, ppd, winRect, ctx)
             fprintf('Eye tracking (dummy): drift correction would run here.\n');
         end
         et_state('set', struct('cal_ref_centers', ctx.centers));
+        et_next_epoch('drift_correct_refusion');
     end
 end

@@ -20,7 +20,7 @@ function gate = et_trial_begin(win, cfg, ppd, trial, awareness, frame_centers, f
 %   R = full EyeLink recalibration
 %   Space = start the trial anyway (flagged 'forced')
 
-    gate = struct('status', 'off', 'wait_s', NaN, 'offset_x_deg', NaN, 'offset_y_deg', NaN, 'n_menu', 0);
+    gate = struct('status', 'off', 'wait_s', NaN, 'offset_x_deg', NaN, 'offset_y_deg', NaN, 'n_menu', 0, 'cal_epoch', 0);
     S = et_state('get');
     if strcmp(S.mode, 'off')
         return;
@@ -48,6 +48,11 @@ function gate = et_trial_begin(win, cfg, ppd, trial, awareness, frame_centers, f
     paced_msg('!V TRIAL_VAR n_targets %d', trial.n_targets);
     paced_msg('!V TRIAL_VAR is_catch %d', double(isfield(trial, 'is_catch') && trial.is_catch));
 
+    % the fused-frame centres this trial runs with (screen px), so gaze can be
+    % frame moves can be checked offline (cal_epoch is written after the gate, below)
+    paced_msg('!V TRIAL_VAR frame_left_xy %.1f,%.1f', frame_centers.left(1), frame_centers.left(2));
+    paced_msg('!V TRIAL_VAR frame_right_xy %.1f,%.1f', frame_centers.right(1), frame_centers.right(2));
+
     write_interest_areas(cfg, geom, trial.face_side);
 
     if isfield(E, 'drift_correct_every_trial') && E.drift_correct_every_trial
@@ -59,6 +64,7 @@ function gate = et_trial_begin(win, cfg, ppd, trial, awareness, frame_centers, f
             end
         end
         et_msg('DRIFT_CORRECT_DONE');
+        et_next_epoch('drift_correct_trial');
     end
 
     start_recording(S, label);
@@ -106,6 +112,7 @@ function gate = et_trial_begin(win, cfg, ppd, trial, awareness, frame_centers, f
                         EyelinkDoDriftCorrection(S.el, round(vc(1)), round(vc(2)), 1, 1);
                     end
                     et_msg('DRIFT_CORRECT_DONE');
+                    et_next_epoch('drift_correct_menu');
                     start_recording(S, label);
                 case 'recal'
                     stop_recording(S);
@@ -134,6 +141,10 @@ function gate = et_trial_begin(win, cfg, ppd, trial, awareness, frame_centers, f
         gate.offset_x_deg = (m(1) - vc(1)) / ppd;
         gate.offset_y_deg = (m(2) - vc(2)) / ppd;
     end
+    % epoch AFTER the gate: a drift correction / recalibration from the experimenter menu starts a new one
+    S = et_state('get');
+    if isfield(S, 'cal_epoch') && ~isempty(S.cal_epoch), gate.cal_epoch = S.cal_epoch; end
+    et_msg('!V TRIAL_VAR cal_epoch %d', gate.cal_epoch);
     et_msg('GATE_PASS status=%s wait=%.3f dx_deg=%.3f dy_deg=%.3f', gate.status, gate.wait_s, ...
         gate.offset_x_deg, gate.offset_y_deg);
 end
